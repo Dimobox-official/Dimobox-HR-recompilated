@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.dimobox.hrrecomp.arm64">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+    <application android:icon="@drawable/hr_icon" android:label="Hard Reset ARM64" android:allowBackup="false"
+        android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name="com.dimobox.hrrecomp.TouchPreview" android:screenOrientation="sensorLandscape" android:exported="false"/>
+        <activity android:name="com.dimobox.hrrecomp.InputCheckActivity" android:exported="false"/>
+        <activity android:name="com.dimobox.hrrecomp.RuntimeCheckActivity" android:exported="false"
+            android:process=":runtimeCheck"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density"/>
+        <activity android:name="com.dimobox.hrrecomp.DxvkCheckActivity" android:exported="false"
+            android:process=":graphicsCheck" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density"/>
+        <activity android:name="com.dimobox.hrrecomp.GameFilesActivity" android:screenOrientation="sensorLandscape" android:exported="true"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
