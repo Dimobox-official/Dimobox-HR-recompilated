@@ -67,6 +67,20 @@ int main(int argc,char** argv) {
     auto entry=image(1);
     assert(clear[0]==entry[0] && clear[721*W+1260]!=entry[721*W+1260]);
     assert(clear[800*W+1260]!=entry[800*W+1260]);
+    for(int y:{725,794}) {
+        for(int x:{1100,1380}) {
+            assert(clear[y*W+x]==entry[y*W+x]);
+            assert(!ui.point(float(x)/W,float(y)/H,false));
+        }
+        for(int x:{1114,1365}) {
+            assert(clear[y*W+x]!=entry[y*W+x]);
+            assert(ui.point(float(x)/W,float(y)/H,false));
+        }
+    }
+    for(int y:{690,759,827}) {
+        assert(clear[y*W+1240]==entry[y*W+1240]);
+        assert(!ui.point(1240.f/W,float(y)/H,false));
+    }
     assert(ui.point(.75f,800.f/H,false));frame();
     click(1200,800);assert(ui.open());
     click(502,400);click(1020,400);assert(ui.open()&&!opts.map&&!opts.sandbox);
@@ -186,6 +200,11 @@ int main(int argc,char** argv) {
         assert(!ui.draw(nullptr,resized.Get(),true,true,opts));
         float s=std::min(size.first/1600.f,size.second/900.f);
         assert(!ui.point(.02f,.25f,false));
+        for(float offset:{275.f,344.f}) {
+            assert(!ui.point(.5f+300*s/size.first,.5f+offset*s/size.second,false));
+            assert(!ui.point(.5f+580*s/size.first,.5f+offset*s/size.second,false));
+        }
+        assert(!ui.point(.5f+440*s/size.first,.5f+309*s/size.second,false));
         assert(ui.point(.5f+440*s/size.first,.5f+350*s/size.second,false));
         assert(ui.point(.5f+440*s/size.first,.5f+270*s/size.second,true));
         assert(ui.draw(nullptr,resized.Get(),true,true,opts));

@@ -21,7 +21,12 @@ struct Area {
     float x,y,w,h;
     bool contains(float u,float v) const {return u>=x && u<x+w && v>=y && v<y+h;}
 };
-constexpr Area entries[]={{1090,687,300,67},{1090,765,300,67}};
+// The launcher buttons share their visual bounds with mouse and Touch picking.
+// Keep the pair centred on the old column in the 1600 x 900 safe area.
+constexpr float entryScale=.85f;
+constexpr float entryWidth=300*entryScale,entryHeight=67*entryScale;
+constexpr Area entries[]={{1240-entryWidth/2,754-entryHeight,entryWidth,entryHeight},
+                          {1240-entryWidth/2,765,entryWidth,entryHeight}};
 constexpr Area engines[]={{378,274,413,63},{809,274,413,63}};
 constexpr Area mapCards[]={{378,352,413,226},{809,352,413,226}};
 constexpr Area smallMap(int i){return {378.f+(i%2)*431,352.f+(i/2)*118,413,108};}
@@ -170,31 +175,35 @@ struct Painter {
             x+=k*(g.advance+1);
         }
     }
-    void stack(float x,float y,uint32_t c) {
+    void stack(float x,float y,uint32_t c,float k=1) {
         for(int i=0;i<3;++i) {
-            float t=y+float(i)*9;
-            line(x-19,t-8,x,t,3,c);line(x,t,x+19,t-8,3,c);
+            float t=y+float(i)*9*k;
+            line(x-19*k,t-8*k,x,t,3*k,c);line(x,t,x+19*k,t-8*k,3*k,c);
         }
-        line(x-19,y-8,x,y-16,3,c);line(x,y-16,x+19,y-8,3,c);
+        line(x-19*k,y-8*k,x,y-16*k,3*k,c);line(x,y-16*k,x+19*k,y-8*k,3*k,c);
     }
-    void foldedMap(float x,float y,uint32_t c) {
+    void foldedMap(float x,float y,uint32_t c,float k=1) {
         for(int i=0;i<4;++i) {
-            const float a=x-21+i*14,b=y+(i%2?-4:4);
-            line(a,b-14,a,b+14,3,c);
+            const float a=x+(-21+i*14)*k,b=y+(i%2?-4:4)*k;
+            line(a,b-14*k,a,b+14*k,3*k,c);
             if(i==3) break;
-            for(int j:{-14,14}) line(a,b+j,a+14,b+j+(i%2?8:-8),3,c);
+            for(int j:{-14,14}) line(a,b+j*k,a+14*k,b+(j+(i%2?8:-8))*k,3*k,c);
         }
     }
     void launch(bool hover,bool en,bool vr,bool maps) {
         const auto a=entries[maps];
+        constexpr float k=entryScale;
+        const float mid=a.y+a.h*.5f;
+        const auto accent=hover?orange:blue;
         box(a.x,a.y,a.w,a.h,hover?color(0x0d465e,245):color(0x061d2a,240));
-        outline(a,2,hover?white:blue);
-        box(a.x,a.y,6,a.h,hover?orange:blue);
-        if(maps) foldedMap(a.x+43,a.y+33,hover?orange:blue);
-        else stack(a.x+43,a.y+33,hover?orange:blue);
-        text(maps?(en?L"MAPS":L"КАРТЫ"):(en?L"MODS":L"МОДЫ"),a.x+143,a.y+32,31,hover?white:blue,.5f);
-        outline({a.x+226,a.y+14,53,39},1.6f,hover?white:soft);
-        text(maps?(vr?L"RT":L"F4"):(vr?L"X":L"F3"),a.x+252,a.y+33,20,hover?white:soft,.5f);
+        outline(a,2*k,hover?white:blue);
+        box(a.x,a.y,6*k,a.h,accent);
+        if(maps) foldedMap(a.x+43*k,mid,accent,k);
+        else stack(a.x+43*k,mid,accent,k);
+        text(maps?(en?L"MAPS":L"КАРТЫ"):(en?L"MODS":L"МОДЫ"),a.x+143*k,mid-k,31*k,hover?white:blue,.5f);
+        const Area key{a.x+226*k,a.y+14*k,53*k,39*k};
+        outline(key,1.6f*k,hover?white:soft);
+        text(maps?(vr?L"RT":L"F4"):(vr?L"X":L"F3"),key.x+key.w*.5f,mid,20*k,hover?white:soft,.5f);
     }
     void toggle(int i,bool picked,bool enabled,bool available,const wchar_t* heading,
                 const wchar_t* description,bool en) {
