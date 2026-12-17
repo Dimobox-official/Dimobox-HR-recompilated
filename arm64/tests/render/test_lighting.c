@@ -11,7 +11,13 @@ static int void_vm_readable(uint32_t a, uint32_t n) {
 }
 #define void_vm_writable void_vm_readable
 #include "../../runtime/src/level_lighting.h"
+#include "../../runtime/src/display_profiles.h"
 int main(void) {
+    const char phone[]=HR_STABLE_FX HR_FAST_FX HR_SMOOTH_FX HR_LAMP_BIND;
+    assert(!strcmp(hr_display_profile(phone,sizeof phone-1),"smooth60"));
+    assert(!strcmp(hr_display_profile(phone,sizeof phone-sizeof(HR_LAMP_BIND)),"smooth60"));
+    assert(!hr_display_profile(phone,sizeof phone));
+    assert(!hr_display_profile(phone,sizeof phone-2));
     const uint32_t point=0xcaa2e4, spot=0xcaa28c, tube=0xcaa1dc, dir=0xcaa0d4;
     const uint32_t range=0xcac7d8;
     uint32_t initial[sizeof(guest)/sizeof(guest[0])];
@@ -21,6 +27,19 @@ int main(void) {
     MEM32(range)=0x3f800000u;
     memcpy(initial,guest,sizeof guest);
     hr_select_lighting(2);
+    // Enter warmup only after the resource gate opens. Script transitions
+    // must not drop back to full effects while a level is still loading.
+    assert(!hr_render_scene(0,1,1,0));
+    assert(!hr_render_scene(0,1,0,0));
+    assert(hr_render_scene(0,1,0,1));
+    hr_lighting_frame(hr_render_scene(0,1,0,0),1);
+    assert(hr_use_soft_fill() && !MEM32(spot));
+    assert(hr_render_scene(0,1,0,0));
+    assert(hr_render_scene(1,0,0,0));
+    assert(!hr_render_scene(0,0,0,0));
+    assert(hr_render_scene(0,1,0,1));
+    assert(!hr_render_scene(0,1,1,0));
+    assert(!hr_render_scene(0,1,0,0));
     hr_lighting_frame(0,1);
     assert(!memcmp(initial,guest,sizeof guest));
     hr_lighting_frame(1,1);

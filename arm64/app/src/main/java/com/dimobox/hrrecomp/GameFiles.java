@@ -127,13 +127,14 @@ final class GameFiles {
             +"pp_ca_enable 0\r\npp_color_grading_enable 0\r\nr_animatix_text_partial_clear 0\r\n";
         String fast="r_ssao 0\r\npp_dof_enable 0\r\npp_sun_shafts_enable 0\r\n"
             +"r_shadows_point 0\r\nr_shadows_spot 0\r\npp_radial_blur_enable 0\r\n";
-        if ("fast".equals(profile)) base+=stable+fast;
+        if ("smooth60".equals(profile)) base+=stable+fast+"r_texture_quality 1\r\n";
+        else if ("fast".equals(profile)) base+=stable+fast;
         else if ("stable".equals(profile)) base+=stable;
         if (lamp) base+="bind +f \"flashlight_toggle\"\r\n";
         return base.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     }
     private static boolean ours(byte[] bytes) {
-        for (String p:new String[]{"stock","stable","fast"})
+        for (String p:new String[]{"stock","stable","fast","smooth60"})
             if (java.util.Arrays.equals(bytes,displayConfig(p,false)) ||
                     java.util.Arrays.equals(bytes,displayConfig(p,true))) return true;
         return false;

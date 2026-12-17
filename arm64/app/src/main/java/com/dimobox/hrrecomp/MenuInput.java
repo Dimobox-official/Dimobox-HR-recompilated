@@ -32,7 +32,7 @@ final class MenuInput {
 
     private final boolean trackpad;
     private final float slop;
-    private boolean title = true, moved;
+    private boolean moved;
     private int id = -1;
     private float startX, startY, lastX, lastY;
     private float cursorX = .5f, cursorY = .5f;
@@ -42,34 +42,10 @@ final class MenuInput {
         this.slop = slop;
     }
 
-    void sceneChanged(int state) {
-        if (playing(state) || (state >= 0 && (state & LEVEL_READY) != 0)) title = false;
-    }
-
-    private long titleReady=-1;
-    boolean openTitle(int state, long now, boolean foreground) {
-        // Wait for the first unpaused menu. Never synthesize a click in
-        // a submenu, during a level transition or after a manual key.
-        if (!foreground || !title || state != MAIN_MENU || id>=0) {
-            titleReady=-1;
-            return false;
-        }
-        if (titleReady<0) titleReady=now;
-        // The unpause event precedes the interactive title by the last
-        // part of the menu animation. A key sent during that phase is lost.
-        if (now-titleReady<3100) return false;
-        keySent(state);
-        return true;
-    }
-
+    // The engine advances the title natively. Only an explicit
+    // confirmation prompt consumes a tap as a key instead of a click.
     boolean expectsKey(int state) {
-        // The title and the main menu both report MAIN_MENU. WAITING_FOR_KEY is
-        // used by the level loader and is not set on the initial title screen.
-        return state >= 0 && ((state & WAITING_FOR_KEY) != 0 || (title && (state & MAIN_MENU) != 0));
-    }
-
-    void keySent(int state) {
-        if (state >= 0 && (state & MAIN_MENU) != 0) title = false;
+        return state >= 0 && (state & WAITING_FOR_KEY) != 0;
     }
 
     boolean relative() { return trackpad; }

@@ -66,7 +66,7 @@ uint32_t hr_platform_default(void)
     char path[2048];
     const char *root=void_data_dir();
     const char setting[]="s_use_steam 0\r\n";
-    char buf[sizeof setting + sizeof(HR_STABLE_FX HR_FAST_FX HR_LAMP_BIND)];
+    char buf[sizeof setting + sizeof(HR_STABLE_FX HR_FAST_FX HR_SMOOTH_FX HR_LAMP_BIND)];
     if (!root || !*root) return 0x00BB0284u;
     int n=snprintf(path,sizeof path,"%s/Overlay/autoexec.cfg",root);
     if (n<0 || (size_t)n>=sizeof path) return 0x00BB0284u;
@@ -78,7 +78,7 @@ uint32_t hr_platform_default(void)
     if (!ferror(f) && feof(f) && count>=base && !memcmp(buf,setting,base))
         profile=hr_display_profile(buf+base,count-base);
     int offline=profile!=NULL;
-    hr_fast_geometry=profile && !strcmp(profile,"fast");
+    hr_fast_geometry=profile && (!strcmp(profile,"fast") || !strcmp(profile,"smooth60"));
     if (profile) void_log("[startup] launcher graphics profile %s",profile);
     fclose(f);
     void_log("[startup] s_use_steam default %d",!offline);
@@ -110,6 +110,7 @@ static void start_level_load(void)
     load_reads = void_perf_calls(VOID_PERF_FILE_READ);
     load_maps = void_perf_calls(VOID_PERF_FILE_MAP);
     last_phase = load_frames = 0;
+    hr_warming_scene=0;
     __atomic_store_n(&skip_loading,0,__ATOMIC_RELEASE);
     controls_start = load_started_ns;
     start_bytes = hr_inflate_bytes();
@@ -202,8 +203,9 @@ void hr_scene_frame(void){
     int loader_finished = load_started_ns && !menu && loading_screen
         && MEM32(0xcb7990) == 12 && MEM8(0xcb795c);
     unsigned load_type=loading_screen ? MEM32(0xcb798c) : 0;
-    if (loader_finished && (load_type==1 || load_type==2 || load_type==5) && MEM32(0xcb7960)==3 &&
-        !MEM32(0x173a630) && __atomic_load_n(&skip_loading,__ATOMIC_ACQUIRE)) {
+    const int warmup = loader_finished && (load_type==1 || load_type==2 || load_type==5)
+        && MEM32(0xcb7960)==3 && !MEM32(0x173a630);
+    if (warmup && __atomic_load_n(&skip_loading,__ATOMIC_ACQUIRE)) {
         // Once the worker and queue finish, preserve warmup callbacks and
         // the original >1 to <=1 transition at 8898AA. Never force readiness.
         uint32_t timer=MEM32(0xcb7994);
@@ -216,14 +218,18 @@ void hr_scene_frame(void){
         | (load_started_ns ? HR_SCENE_LOADING : 0)
         | (level_ready ? HR_SCENE_LEVEL_READY : 0)
         | (loader_finished ? HR_SCENE_LOADER_FINISHED : 0);
-    hr_lighting_frame(level_ready,snapshot!=hr_previous);
+    const int render_level = hr_render_scene(level_ready,load_started_ns!=0,menu,warmup);
+    hr_lighting_frame(render_level,snapshot!=hr_previous);
     if(snapshot!=hr_previous){
         hr_previous=snapshot;
         if (void_vm_readable(0xcb7db0,16) && void_vm_readable(0xcab2b4,4))
             void_log("[scale] display %ux%u scale %u scene %ux%u",
                     MEM32(0xcb7db8),MEM32(0xcb7dbc),MEM32(0xcab2b4),MEM32(0xcb7db0),MEM32(0xcb7db4));
+        if (menu && void_vm_readable(0xcb33c4,4))
+            void_log("[menu] d_auto_start_menu=%u",MEM32(0xcb33c4));
         void_log("[scene] controls %d menu %d paused %d waiting %d",visible,menu,paused,waiting);
         __atomic_store_n(&hr_visible,snapshot,__ATOMIC_RELEASE);
     }
 }
 int hr_level_controls(void){return __atomic_load_n(&hr_visible,__ATOMIC_ACQUIRE);}
+int hr_scene_warming(void){return hr_warming_scene;}

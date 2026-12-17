@@ -110,7 +110,7 @@ final class Launcher {
         home.setVisibility(i==0?View.VISIBLE:View.GONE);
         settings.setVisibility(i==0?View.GONE:View.VISIBLE);
         if(i==0) {
-            String height=p.getString("height","720"), fps=Integer.toString(GameRefresh.limit(a,p));
+            String height=GameRefresh.height(p), fps=Integer.toString(GameRefresh.limit(a,p));
             summary.setText("Vulkan   /   DXVK    /    "+("0".equals(height)?"Нативное":height+"p")+"    /    "+
                 ("0".equals(fps)?"Без лимита":fps+" FPS"));
             ((android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE))
@@ -195,7 +195,7 @@ final class Launcher {
         home.addView(viewport,anchor(menuWidth,-1,Gravity.START,gutter,0));
         menu.setGravity(Gravity.CENTER_VERTICAL);
         menu.setPadding(0,dp(6),0,narrow?dp(55):dp(6));
-        TextView tag=label("ANDROID    /    1.3.9 ARM64    /    ТЕСТ",11,CYAN);
+        TextView tag=label("ANDROID    /    1.3.11 ARM64    /    ТЕСТ",11,CYAN);
         tag.setLetterSpacing(.14f);menu.addView(tag);
         LinearLayout brand=box(true);brand.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark=new ImageView(a);
@@ -279,36 +279,46 @@ final class Launcher {
     void graphics() {
         LinearLayout driver=card(pages[2],"01    /    ГРАФИКА");
         selected=label("",15,INK); add(driver,selected); refreshDriver();
-        add(driver,label("DXVK Native переводит вызовы Direct3D 11 в Vulkan. Для слабых устройств попробуй 480p и профиль «Скорость».",13,MUTED));
-        LinearLayout d=card(pages[2],"02    /    DXVK NATIVE   ·   D3D11");
+        Switch smooth=new Switch(a);
+        smooth.setText("Плавность 60 FPS"); smooth.setTextSize(16); smooth.setTextColor(INK);
+        smooth.setMinHeight(dp(48)); smooth.setChecked(GameRefresh.smooth(p));
+        add(driver,smooth);
+        add(driver,label("Цель 60 FPS. Сцена до 540p, мягкий свет и фильтрация 2×. В автономном режиме снижается детализация текстур и дальних объектов. Выключи, чтобы вернуть свои параметры.",13,MUTED));
+        toggle(driver,"Пропорции экрана устройства","fillDisplay",true);
+        add(driver,label("Ширина сцены подбирается под дисплей при запуске. Выключи для режима 16∶9 с полями. Ролики сохраняют исходные пропорции.",13,MUTED));
+        LinearLayout d=card(pages[2],"02    /    РУЧНЫЕ НАСТРОЙКИ");
+        d.setVisibility(smooth.isChecked()?View.GONE:View.VISIBLE);
+        smooth.setOnCheckedChangeListener((v,on)->{
+            p.edit().putBoolean("smooth60",on).apply();
+            d.setVisibility(on?View.GONE:View.VISIBLE);
+        });
         chips(d,"Высота игровой сцены","height",new String[]{"Исходное","480p","540p","720p","900p","1080p"},
             new String[]{"0","480","540","720","900","1080"},"720");
-        toggle(d,"Пропорции экрана устройства","fillDisplay",true);
-        add(d,label("Ширина сцены подбирается под дисплей при запуске. Выключи для режима 16∶9 с полями. Ролики сохраняют исходные пропорции.",13,MUTED));
         chips(d,"Профиль отрисовки","videoProfile",new String[]{"Игра","Стабильный свет","Скорость"},
             new String[]{"stock","stable","fast"},"fast");
         add(d,label("Стабильный свет отключает временное затенение, зерно и цветокоррекцию. Скорость дополнительно упрощает тени и постобработку, раньше скрывает мелкие детали вдали. Профили действуют в автономном режиме.",13,MUTED));
         chips(d,"Динамический свет","lighting",LIGHT_OPTIONS,new String[]{"0","1","2"},"2");
         add(d,label("Стабильный режим фиксирует обработку локального света при поворотах. Мягкий отключает точечные источники, прожекторы и динамические тени, добавляет рассеянный свет. На паузе можно сменить режим до выхода из игры.",13,MUTED));
-        toggle(d,"Мобильные шейдеры преломления","mobileFx",true);
-        chips(d,"Яркость  /  гамма","gamma",new String[]{"1.0","1.2","1.4","1.6","1.8"},
+        LinearLayout common=card(pages[2],"03    /    ИЗОБРАЖЕНИЕ");
+        toggle(common,"Мобильные шейдеры преломления","mobileFx",true);
+        chips(common,"Яркость  /  гамма","gamma",new String[]{"1.0","1.2","1.4","1.6","1.8"},
             new String[]{"100","120","140","160","180"},"160");
         chips(d,"Ограничение FPS","fps",new String[]{"Нет","30","45","60","90","120"},new String[]{"0","30","45","60","90","120"},GameRefresh.defaultLimit(a));
         add(d,label("Для 90 или 120 FPS игра запрашивает повышенную частоту экрана. Итоговый FPS зависит от сцены, нагрузки и режима дисплея.",13,MUTED));
         chips(d,"Вертикальная синхронизация","sync",new String[]{"Игра","Выкл","Вкл"},new String[]{"-1","0","1"},"-1");
-        chips(d,"Счётчики DXVK","hud",new String[]{"Нет","FPS","GPU + FPS","Подробно"},
+        chips(common,"Счётчики DXVK","hud",new String[]{"Нет","FPS","GPU + FPS","Подробно"},
                 new String[]{"","fps","devinfo,fps","devinfo,fps,frametimes,memory,drawcalls,compiler"},"fps");
         chips(d,"Анизотропная фильтрация","af",new String[]{"Игра","2×","4×","8×","16×"},new String[]{"-1","2","4","8","16"},"-1");
         chips(d,"Кадры в очереди","latency",new String[]{"Авто","1","2","3"},new String[]{"0","1","2","3"},"0");
         toggle(d,"Отключить MSAA","noaa",true);
-        toggle(d,"Убрать тёмные прямоугольники в меню","menuGlassFix",true);
-        add(d,label("Отключает три эффекта преломления в главном меню. Для копии скриптов нужно 29 МБ.",13,MUTED));
-        add(d,action("Проверить DXVK",()->a.startActivity(new Intent(a,DxvkCheckActivity.class))));
-        add(d,label("Изменения применятся при следующем запуске.",13,MUTED));
+        toggle(common,"Убрать тёмные прямоугольники в меню","menuGlassFix",true);
+        add(common,label("Отключает три эффекта преломления в главном меню. Для копии скриптов нужно 29 МБ.",13,MUTED));
+        add(common,action("Проверить DXVK",()->a.startActivity(new Intent(a,DxvkCheckActivity.class))));
+        add(common,label("Изменения применятся при следующем запуске.",13,MUTED));
     }
 
     void build(TextView status,Button play,Button checkGraphics,Button checkRuntime,Button checkInput,
-               Button gameLog,Button probeLog,Button runtimeLog,View[] fileViews) {
+               Button frameReport,Button gameLog,Button probeLog,Button runtimeLog,View[] fileViews) {
         a.getWindow().setStatusBarColor(BG); a.getWindow().setNavigationBarColor(BG);
         a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         FrameLayout root=new FrameLayout(a);
@@ -319,7 +329,7 @@ final class Launcher {
         report=label("",14,INK); report.setTextIsSelectable(true); add(build,report);
         add(build,label("Экспериментальная сборка. Проверка загрузчика не подтверждает запуск уровня или стабильность.",13,ORANGE));
         LinearLayout test=card(pages[4],"02    /    ПРОВЕРКИ И ЖУРНАЛЫ");
-        for (Button b:new Button[]{checkRuntime,checkGraphics,gameLog,probeLog,runtimeLog}) {style(b,false);add(test,b);}
+        for (Button b:new Button[]{frameReport,checkRuntime,checkGraphics,gameLog,probeLog,runtimeLog}) {style(b,false);add(test,b);}
         add(test,label("Тест DXVK выполняется без HUD и лимита FPS. Для выхода коснись экрана.",13,MUTED));
         add(test,label("Журналы появятся после первой проверки или попытки запуска.",13,MUTED));
         add(pages[4],action("Об авторе и проекте",credits));

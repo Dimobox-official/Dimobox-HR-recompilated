@@ -95,6 +95,8 @@ public final class DxvkCheckActivity extends SDLActivity {
     private android.widget.TextView lightingButton;
     private int lighting;
     private int targetFps=60;
+    private String fixedScene;
+    private int bufferW,bufferH;
     private static native void setLighting(int mode);
     private static native void suspendSurface(boolean suspended);
     private final SurfaceHolder.Callback surfaceGate=new SurfaceHolder.Callback() {
@@ -112,7 +114,7 @@ public final class DxvkCheckActivity extends SDLActivity {
         lightingButton.setText("Свет  ·  "+Launcher.LIGHT_OPTIONS[lighting]);
     }
     private void attachLighting(SharedPreferences prefs) {
-        lighting=java.util.Arrays.asList("0","1","2").indexOf(prefs.getString("lighting","2"));
+        lighting=GameRefresh.smooth(prefs)?2:java.util.Arrays.asList("0","1","2").indexOf(prefs.getString("lighting","2"));
         if(lighting<0)lighting=2;
         lightingButton=new android.widget.TextView(this);
         lightingButton.setTextColor(Launcher.CYAN);
@@ -222,7 +224,6 @@ public final class DxvkCheckActivity extends SDLActivity {
         int now = scene();
         if (movie != null || startupVideo != null || !hasWindowFocus() || !sameMenu(sceneState, now)) return;
         pointer.cancel();
-        pointer.keySent(now);
         menuCursor.clearPointer();
         press(code);
     }
@@ -251,17 +252,12 @@ public final class DxvkCheckActivity extends SDLActivity {
             if(state!=sceneState){
                 if (!sameMenu(sceneState, state)) resetInput();
                 sceneState=state;
-                if (playing(state) && targetFps>=90 && resumed)
+                if (playing(state) && targetFps>=60 && resumed)
                     GameRefresh.request(DxvkCheckActivity.this,((SurfaceView)mSurface).getHolder().getSurface(),targetFps);
-                pointer.sceneChanged(state);
                 android.util.Log.i("HRControls","scene="+state);
             }
             if (!LevelSkip.loading(state)) hideSkipMessage();
             boolean available=resumed && hasWindowFocus() && movie==null && startupVideo==null;
-            if (pointer.openTitle(state,SystemClock.uptimeMillis(),available && pulse==0 && state==MAIN_MENU && scene()==state)) {
-                android.util.Log.i("HRControls","Opening main menu");
-                press(ENTER);
-            }
             if (skip.tick(state,SystemClock.uptimeMillis(),available) && scene()==state) {
                 android.util.Log.i("HRControls", "Continuing level load, scene="+state);
                 press(ENTER);
@@ -389,7 +385,6 @@ public final class DxvkCheckActivity extends SDLActivity {
         }
         if (pad != null && e.getAction() == KeyEvent.ACTION_DOWN && menu(sceneState)
                 && !e.isSystem() && movie == null) {
-            pointer.keySent(sceneState);
             pad.removeCallbacks(menuClick);
             menuCursor.clearPointer();
         }
@@ -409,6 +404,17 @@ public final class DxvkCheckActivity extends SDLActivity {
         if (w<=0 || h<=0) return;
         int vw = viewportWidth(w, h, fillDisplay);
         int vh = viewportHeight(w, h, fillDisplay);
+        // Reduce the Vulkan presentation surface as well as the scene. The
+        // overlay and gestures continue using physical display coordinates.
+        if (fixedScene!=null) {
+            EngineLaunch.Mode mode=EngineLaunch.mode(vw,vh,fixedScene);
+            if (bufferW!=mode.width || bufferH!=mode.height) {
+                bufferW=mode.width; bufferH=mode.height;
+                ((SurfaceView)mSurface).getHolder().setFixedSize(bufferW,bufferH);
+                android.util.Log.i("HRControls","smooth60 surface "+bufferW+"x"+bufferH+
+                    " scene "+mode.sceneWidth()+"x"+mode.sceneHeight());
+            }
+        }
         for (View layer : new View[]{mSurface, pad, menuCursor}) {
             ViewGroup.LayoutParams current = layer.getLayoutParams();
             if (current != null && current.width == vw && current.height == vh) continue;
@@ -426,6 +432,7 @@ public final class DxvkCheckActivity extends SDLActivity {
             mLayout.setBackgroundColor(0xff000000);
             SharedPreferences settings = getSharedPreferences("renderer", 0);
             targetFps=GameRefresh.limit(this,settings);
+            if(GameRefresh.smooth(settings))fixedScene=GameRefresh.height(settings);
             touchEnabled = settings.getBoolean("touch", true);
             captureMouse = settings.getBoolean("captureMouse", true);
             fillDisplay = settings.getBoolean("fillDisplay", true);
@@ -495,11 +502,12 @@ public final class DxvkCheckActivity extends SDLActivity {
             android.system.Os.setenv("HR_DISTORTION",p.getBoolean("mobileFx",true)?"1":"0",true);
             android.system.Os.setenv("HR_WINDOW_GAMMA",game==null?"100":p.getString("gamma","160"),true);
             android.system.Os.setenv("HR_FRAME_LIMIT",game==null?"0":Integer.toString(targetFps),true);
+            boolean smooth=game!=null && GameRefresh.smooth(p);
             String conf="dxgi.maxFrameRate = 0\n"
-                +"dxgi.syncInterval = "+p.getString("sync","-1")+"\n"
-                +"dxgi.maxFrameLatency = "+p.getString("latency","0")+"\n"
-                +"d3d11.samplerAnisotropy = "+p.getString("af","-1")+"\n"
-                +"d3d11.disableMsaa = "+(p.getBoolean("noaa",true)?"True":"False")+"\n"
+                +"dxgi.syncInterval = "+(smooth?"0":p.getString("sync","-1"))+"\n"
+                +"dxgi.maxFrameLatency = "+(smooth?"2":p.getString("latency","0"))+"\n"
+                +"d3d11.samplerAnisotropy = "+(smooth?"2":p.getString("af","-1"))+"\n"
+                +"d3d11.disableMsaa = "+(smooth || p.getBoolean("noaa",true)?"True":"False")+"\n"
                 // Dynamically-indexed constant buffers (the skinning bone palette) become
                 // SSBOs; the proprietary Adreno compiler miscompiles dynamic uniform-block
                 // indexing and drops skinned meshes, while SSBO indexing works.
@@ -516,7 +524,7 @@ public final class DxvkCheckActivity extends SDLActivity {
             android.util.Log.i("HRControls","window "+sw+"x"+sh+" viewport "+vw+"x"+vh);
             for (java.util.Map.Entry<String,String> pair : EngineLaunch.environment(root,
                 game==null?"":p.getString("hud","fps"),game==null?"":p.getString("args",""),
-                p.getString("height","720"),vw,vh).entrySet())
+                smooth?GameRefresh.height(p):p.getString("height","720"),vw,vh).entrySet())
                 android.system.Os.setenv(pair.getKey(),pair.getValue(),true);
             note("Системный Vulkan · " + EngineLaunch.VERSION);
         } catch(Exception error) {

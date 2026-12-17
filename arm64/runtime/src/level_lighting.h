@@ -3,6 +3,14 @@
 #ifndef HR_LEVEL_LIGHTING_H
 #define HR_LEVEL_LIGHTING_H
 static int hr_light_request, hr_fast_geometry, hr_soft_fill;
+static int hr_warming_scene;
+// Keep the renderer's selected permutations across the worker -> script ->
+// first playable frame transitions. This does not change control readiness.
+static int hr_render_scene(int level_ready, int loading, int menu, int start_warmup) {
+    if (level_ready || !loading || menu) hr_warming_scene=0;
+    else if (start_warmup) hr_warming_scene=1;
+    return !menu && (level_ready || hr_warming_scene);
+}
 int hr_use_soft_fill(void) { return hr_soft_fill; }
 
 // The matching ppToneMapping permutation has the same inputs and controls

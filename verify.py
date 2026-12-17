@@ -16,10 +16,11 @@ def main():
         if args.jdk:
             app = tests.parent / "app"
             src = app / "src/main/java/com/dimobox/hrrecomp"
-            cases = ["GamepadTest", "LaunchTest"]
+            cases = ["GamepadTest", "LaunchTest", "FrameReportTest"]
             subprocess.run([args.jdk / "bin/javac", "-encoding", "UTF-8", "--release", "8",
                             "-d", work, src / "MenuInput.java", src / "LevelSkip.java",
-                            src / "Gamepad.java", *(app / "tests" / (f+".java") for f in cases)],
+                            src / "Gamepad.java", src / "FrameReport.java",
+                            src / "EngineLaunch.java", *(app / "tests" / (f+".java") for f in cases)],
                            check=True)
             for test in cases:
                 subprocess.run([args.jdk / "bin/java", "-cp", work,

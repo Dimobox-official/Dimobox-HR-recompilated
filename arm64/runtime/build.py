@@ -106,7 +106,7 @@ void hr_load_io(int start) {
     if (!void_modules_start()) return 68;''')
             src=write('main.c',text)
         units.append(('host_'+name,src,['-DPORT_ANDROID_APP'] if name=='main' else []))
-    for name in ['headless','win32_extra','version','subscriptions','bitmaps','graphics_check','jni_check','startup_check','native_check','media','fastmemory','fastinflate','fastbounds']:
+    for name in ['headless','win32_extra','version','subscriptions','bitmaps','graphics_check','jni_check','startup_check','native_check','media','fastmemory','fastinflate','fastbounds','fastfrustum','fastlookup']:
         src=local/(name+'.c')
         if name=='win32_extra' and audio:
             src=write('hr_win32_extra.c',audio.prepare(src.read_text('utf8')))
@@ -193,7 +193,7 @@ if __name__=='__main__':
         require(core.is_file(),'Build core first')
         r=work/lib.name
         b=work/bridge.name
-        link(r,['-Wl,-Bsymbolic-functions','-Wl,--wrap=sub_0058C370,--wrap=sub_00589A60',
+        link(r,['-Wl,-Bsymbolic-functions','-Wl,--wrap=sub_0058C370,--wrap=sub_00589A60,--wrap=sub_00563FD0',
                 '-Wl,--wrap=sub_00A08260,--wrap=sub_00A0E820,--wrap=sub_00AF31B0',
                 *objs,'-Wl,--whole-archive',core,'-Wl,--no-whole-archive',*opts])
         link(b,[entry,'-L',work,'-L',old,'-lhr_runtime_check','-lSDL2'])

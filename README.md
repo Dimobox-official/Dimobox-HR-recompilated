@@ -1,6 +1,6 @@
 # Dimobox HR Recompilated
 
-Экспериментальный порт Hard Reset Redux для Android ARM64. Первая публикация содержит исходники лаунчера, платформенного кода, графических и звуковых адаптеров и тестов. Проект неофициальный.
+Экспериментальный порт Hard Reset Redux для Android ARM64. Здесь опубликованы исходники лаунчера, платформенного кода, графических и звуковых адаптеров и тестов. Проект неофициальный.
 
 **Что можно запустить из этого репозитория** — тесты на компьютере. Для них не нужны Android, данные игры или аккаунт Steam. Полная сборка APK зависит от локальных компонентов, перечисленных ниже.
 
@@ -18,16 +18,25 @@ python verify.py
 python verify.py --cc clang.exe --jdk "$env:JAVA_HOME"
 ```
 
-Скрипт собирает временные тестовые программы, запускает их и удаляет временные файлы. Проверяются интервалы кадров, переключение профилей освещения и работа подсказок контроллера. С JDK также проверяются касания в меню, обработка пропуска роликов, переход к управлению и геймпады.
+Скрипт собирает временные тестовые программы, запускает их и удаляет временные файлы. Проверяются интервалы кадров, переключение профилей освещения и работа подсказок контроллера. С JDK дополнительно проверяются касания в меню, пропуск роликов, переход к управлению, геймпады, отчёт о кадрах, выбор профиля и пропорции сцены на 16 размерах экрана.
 
-## Что входит в версию 1.3.9
+## Что изменилось в 1.3.11
+
+- В локальной сборке после вступления сразу открывается главное меню. Первое касание выбирает пункт. Подтверждение на экране загрузки сохранено.
+- В разделе «Графика» появился профиль **«Плавность 60 FPS»**. Лаунчер предлагает его по умолчанию для POCO F6 Pro и Snapdragon 8 Gen 2. Сцена рендерится с высотой 540 пикселей или 480 при таком ручном выборе. Профиль можно отключить и вернуться к своим настройкам.
+- В разделе «Диагностика» доступен [отчёт о кадрах](arm64/app/src/main/java/com/dimobox/hrrecomp/FrameReport.java). Он показывает среднюю частоту, долю кадров дольше 20 мс и длительные просадки по журналу последней игры. Для расчёта нужен хотя бы один полный блок из 120 кадров.
+- Встроены изменения 1.3.10. Профиль освещения применяется уже во время подготовки сцены. Оптимизированы проверка видимости, поиск в таблицах скриптов и декодирование MP2.
+
+60 FPS — цель профиля. Проверка на POCO F6 Pro пока не проводилась. В локальной сборке на тестовом планшете средняя частота по журналу на первой улице составила 58,2 FPS за 22,7 секунды. Это короткий замер с подгрузкой ресурсов.
+
+## Состав публикации
 
 | Папка | Содержимое |
 | --- | --- |
 | [app](arm64/app/src/main/java/com/dimobox/hrrecomp) | Лаунчер, обработка ввода, выбор частоты экрана, установка модов |
 | [runtime](arm64/runtime/src) | Адаптеры Android, графики и загрузки ресурсов, измерение времени кадра |
 | [audio](arm64/audio) | Мост к аудиоподсистеме, генераторы и проверки вызовов |
-| [core](arm64/core) | Компиляция подготовленных модулей ARM64 |
+| [core](arm64/core) | Компиляция подготовленных модулей ARM64 и выбор ядер процессора |
 | [tests](arm64/tests) | Тесты, в том числе сравнения с локальной трансляцией оригинальных функций |
 
 ## Границы публикации
@@ -40,4 +49,4 @@ python verify.py --cc clang.exe --jdk "$env:JAVA_HOME"
 
 ---
 
-This is an unofficial Android ARM64 port project. The first release contains platform integration source and standalone tests. Run `python verify.py` with Clang, optionally adding `--jdk` with your JDK path. A full game build requires the private translation workspace, local dependencies and an original game installation. Game binaries, assets and signing credentials are excluded.
+This is an unofficial Android ARM64 port project. Release 1.3.11 includes platform integration source and standalone tests for the menu, display profiles and frame diagnostics. Run `python verify.py` with Clang, optionally adding `--jdk` with your JDK path. A full game build requires the private translation workspace, local dependencies and an original game installation. Game binaries, assets and signing credentials are excluded.

@@ -24,6 +24,21 @@ def prepare(source_text:str)->str:
 def write(path,s):
     if not path.exists() or path.read_text(encoding='utf-8')!=s:
         path.write_text(s,encoding='utf-8')
+def arm64_mp2(source):
+    """Adapt only the local ARM64 copy. Check all insertion sites before writing."""
+    loop='''                    for (int a = 0; a < 64; a++) {
+                        float s = 0;
+                        for (int m = 0; m < 32; m++) s += tb.N[a][m] * smp[ch][k][m];
+                        vv[a] = s;
+                    }'''
+    entry='bool decodeMp2('
+    table='    const Tables& tb = T();'
+    if any(source.count(key)!=1 for key in (entry,table,loop)):
+        raise ValueError('Shared MP2 decoder changed. Check the ARM64 synthesis adapter.')
+    rows=(HERE/'synthesis.inc').read_text(encoding='utf-8')
+    return (source.replace(entry,rows+'\n'+entry)
+            .replace(table,table+'\n    static const SynthesisRows rows(tb);')
+            .replace(loop,'                    rows.apply(smp[ch][k], vv);'))
 def generate():
     # Keep the music decoder's C symbols separate from other users of stb_vorbis.
     symbols=re.findall(r'^extern [^\n(]*?\b(stb_vorbis_\w+)\s*\(',VORBIS.read_text(encoding='utf-8'),re.M)
@@ -51,20 +66,24 @@ def generate():
 def build():
     generate()
     out=HERE/'objects';out.mkdir(exist_ok=True)
-    flags=['--target=aarch64-linux-android26','-O2','-fPIC','-Wno-unknown-attributes',
+    mp2=out/'mp2.cpp'
+    write(mp2,arm64_mp2((PORT/'mp2.cpp').read_text(encoding='utf-8')))
+    flags=['--target=aarch64-linux-android26','-fPIC','-Wno-unknown-attributes',
            '-I'+str(PORT),'-I'+str(HOST/'runtime'),'-I'+str(HOST/'host'),'-I'+str(ROOT/'HRMOD_recomp/host')]
     def compile(source):
         cpp=source.suffix=='.cpp'
         compiler=BIN/('clang++.exe'if cpp else 'clang.exe')
+        # Preserve the original decoder's multiply and add rounding.
+        opt=['-O3','-ffp-contract=off'] if source==mp2 else ['-O2']
         obj=out/(source.stem+'.o')
         deps=[source,Path(__file__),PORT/'mp2.h']
-        if source.name=='engine.cpp':deps+=list(HERE.glob('*.inc'))+[HERE/'menu_vorbis.hpp',VORBIS,PORT/'fsb_vorbis_setup.h']
+        if source.name=='engine.cpp':deps+=[p for p in HERE.glob('*.inc') if p.name!='synthesis.inc']+[HERE/'menu_vorbis.hpp',VORBIS,PORT/'fsb_vorbis_setup.h']
         if not cpp:deps+=[HERE/'imports.inc',HOST/'host/host.h']
         if not obj.exists() or max(x.stat().st_mtime_ns for x in deps)>obj.stat().st_mtime_ns:
-            subprocess.run([compiler,*flags,'-std=c++17'if cpp else '-std=gnu11','-c',source,'-o',obj],check=True)
+            subprocess.run([compiler,*flags,*opt,'-std=c++17'if cpp else '-std=gnu11','-c',source,'-o',obj],check=True)
         return obj
     with ThreadPoolExecutor(3) as pool:
-        objects=list(pool.map(compile,[HERE/'bridge.c',HERE/'engine.cpp',PORT/'mp2.cpp']))
+        objects=list(pool.map(compile,[HERE/'bridge.c',HERE/'engine.cpp',mp2]))
     return objects,['-laaudio']
 if __name__=='__main__':
     print(build())

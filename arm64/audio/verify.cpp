@@ -117,7 +117,39 @@ static void checkAmbient(const char* path){
     hr_audio_tick();
     assert(report.id==(previous?previous:id)&&report.peak>0&&report.output!=0&&report.delivered);
 }
+bool referenceMp2(const uint8_t*,size_t,std::vector<int16_t>&,int&,int&);
+static size_t checkSynthesis(const Entry& e,const Pcm& sample){
+    auto f=std::fopen(location.c_str(),"rb");
+    std::vector<uint8_t> bytes(e.size);
+    assert(f&&!std::fseek(f,e.offset,SEEK_SET));
+    assert(std::fread(bytes.data(),1,e.size,f)==e.size);
+    std::fclose(f);
+    std::vector<int16_t> ref;
+    int ch=e.ch,rate=e.rate;
+    assert(referenceMp2(bytes.data(),bytes.size(),ref,ch,rate));
+    assert(ch==sample.ch&&rate==sample.rate);
+    if(ref.size()>size_t(e.frames)*ch)ref.resize(size_t(e.frames)*ch);
+    assert(ref==sample.s);
+    return ref.size();
+}
+
+static void checkEventIndex(){
+    const auto& index=eventIndex();
+    size_t count=0;
+    for(const auto& pair:index){
+        size_t ordinal=0;
+        for(const auto& e:entries)if(pair.first==e.leaf){
+            assert(ordinal<pair.second.size()&&pair.second[ordinal++]==&e);
+        }
+        assert(ordinal==pair.second.size());
+        count+=ordinal;
+    }
+    assert(count==sizeof(entries)/sizeof(*entries));
+    std::printf("Audio event index verified %zu entries across %zu names\n",count,index.size());
+}
+
 int main(int argc,char** argv){
+    checkEventIndex();
     assert(argc==2);
     hr_audio_set_game("no-audio-fixture");
     assert(!hr_audio_open());
@@ -165,6 +197,7 @@ int main(int argc,char** argv){
     checkStream("music/music/combat/combat7-bossA","combat",6);
     std::set<unsigned> seen;
     size_t counters[16]={};
+    size_t pcmCount=0;
     int bad=0,silent=0;
     for(auto& e:entries){
         if(!seen.insert(e.offset).second)continue;
@@ -174,8 +207,10 @@ int main(int argc,char** argv){
             bad++;continue;
         }
         counters[e.codec]++;
+        if(e.codec==11)pcmCount+=checkSynthesis(e,*pcm);
         if(std::none_of(pcm->s.begin(),pcm->s.end(),[](auto n){return n!=0;}))silent++;
     }
+    std::printf("MP2 reference match %zu PCM samples in %zu recordings\n",pcmCount,counters[11]);
     std::printf("%zu samples, PCM16 %zu, IMA %zu, MP2 %zu, Vorbis %zu, failed %d, silent %d\n",
         seen.size(),counters[2],counters[7],counters[11],counters[15],bad,silent);
     hr_audio_shutdown();

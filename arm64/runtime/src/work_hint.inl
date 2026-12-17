@@ -31,7 +31,7 @@ struct WorkHint {
     }
     ~WorkHint(){stop();}
     void add(bool game,unsigned fps,uint64_t workNs) {
-        if(!game || fps<90) { if(n) stop(); return; }
+        if(!game || fps<60) { if(n) stop(); return; }
         if(unavailable) return;
         auto track=[&](int32_t tid){
             if(tid<=0 || n>=4) return;
@@ -41,14 +41,19 @@ struct WorkHint {
         if(!session){
             track(main_game_tid);
             track(gettid());
-            if(++frames<12) return;
+            // The first world frames already perform substantial setup.
+            // Collect the main thread and both render workers as they arrive.
+            if(++frames<12 && n<3) return;
             Api &a=api();
             Manager *m=a.manager && a.create && a.report && a.close ? a.manager() : nullptr;
             // Only CPU simulation and submission are reported here. Reserve
             // the rest of the frame interval for presentation and GPU work.
-            if(m) session=a.create(m,tids,n,450000000LL/fps);
+            // At 120 Hz reserve time for reacquiring the shared machine
+            // and GPU submission. The 90 Hz budget remains unchanged.
+            const int64_t targetNs=(fps==120 ? 360000000LL : 450000000LL)/fps;
+            if(m) session=a.create(m,tids,n,targetNs);
             unavailable=!session;
-            void_log("[work] Android hint session %s, %u threads, target %u",session?"active":"unavailable",n,fps);
+            void_log("[work] Android hint session %s, %u threads, target %u, CPU budget %lld us",session?"active":"unavailable",n,fps,(long long)(targetNs/1000));
             return;
         }
         // Exclude the Present wait, deliberate sleep and pauses.

@@ -7,7 +7,18 @@ import java.util.*;
 
 /** Java-only launch contract shared by the SDL activity and host-side tests. */
 final class EngineLaunch {
-    static final String VERSION = "1.3.9-arm64";
+    static final String VERSION = "1.3.11-arm64";
+    static boolean preferSmooth60(String soc, String deviceModel) {
+        String chip=(soc==null?"":soc.trim().toUpperCase(Locale.ROOT));
+        String model=(deviceModel==null?"":deviceModel.trim().toUpperCase(Locale.ROOT));
+        return chip.matches("(?:QUALCOMM[ -]+)?SM8550(?:[- ].*)?")
+            || chip.matches("(?:QUALCOMM[ -]+)?SNAPDRAGON 8 GEN 2(?: .*)?")
+            || model.equals("23113RKC6G") || model.equals("POCO F6 PRO");
+    }
+    static String scenePreset(boolean smooth,String saved) {
+        if(!smooth || "480".equals(saved))return saved;
+        return "540";
+    }
     static String[] libraries() {
         // SDLActivity resolves SDL_main in the final library of this list.
         return new String[]{"SDL2","dxvk_dxgi","dxvk_d3d11","hr_runtime_check","hr_dxvk_check"};

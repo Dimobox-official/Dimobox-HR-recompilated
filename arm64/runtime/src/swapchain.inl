@@ -22,6 +22,8 @@ struct SwapDesc32 {
 };
 static_assert(sizeof(SwapDesc32) == 60 && offsetof(SwapDesc32, hwnd) == 44);
 extern "C" int hr_level_controls(void);
+extern "C" int hr_scene_warming(void);
+extern "C" uint64_t hr_inflate_bytes(void);
 #include "frame_clock.inl"
 #include "work_hint.inl"
 struct Swap {
@@ -135,7 +137,10 @@ COM_METHOD(Swap, Present, 3) {
     // Yield to the worker while it streams. The movie has a separate surface
     // and decoder clock. Resume full cadence for the scene warmup.
     const bool streaming=scene==20 && MEM32(0xcb7990)==12 && !MEM8(0xcb795c);
-    const unsigned cap=streaming ? 45u : limit;
+    // Give the archive and script worker more uninterrupted time. Only
+    // the progress indicator uses this cadence, never gameplay or movies.
+    const unsigned cap=streaming && (!limit || limit>24) ? 24u : limit;
+    const bool warming=hr_scene_warming();
     if (!cap) deadline=0;
     map_stats = {};
     void_blocking_begin();
@@ -158,7 +163,31 @@ COM_METHOD(Swap, Present, 3) {
     uint64_t t2 = now_ns();
     if (!(flags & DXGI_PRESENT_TEST))
         swap->clock.add(game && SUCCEEDED(hr),returned,t1-t0+gap,returned-t1,paced-returned,t2-paced,limit);
-    swap->hint.add(game && SUCCEEDED(hr) && !(flags & DXGI_PRESENT_TEST),limit,t1-t0+gap);
+    swap->hint.add((game || warming) && SUCCEEDED(hr) && !(flags & DXGI_PRESENT_TEST),limit,t1-t0+gap);
+    // Keep reporting genuine frame time from control activation. Report
+    // post-entry streaming separately to identify cold resource stalls.
+    static uint64_t readBase, inflateBase, pendingPeak, loadPeak;
+    static unsigned playFrames;
+    if (!game) {
+        playFrames=0;
+        pendingPeak=loadPeak=0;
+        readBase=void_perf_calls(VOID_PERF_FILE_READ);
+        inflateBase=hr_inflate_bytes();
+    } else {
+        const unsigned queued=MEM32(0x19634F4);
+        if (queued>pendingPeak) pendingPeak=queued;
+        const unsigned outstanding=MEM32(0x173A638);
+        if (outstanding>loadPeak) loadPeak=outstanding;
+        if (++playFrames<=10 || playFrames%120==0) {
+            uint64_t reads=void_perf_calls(VOID_PERF_FILE_READ), bytes=hr_inflate_bytes();
+            if (reads>readBase || bytes>inflateBase || pendingPeak || loadPeak || playFrames<=120)
+                void_log("[stream] frame %u reads %llu inflate %.2f MiB peak textures %llu quality %d pending %llu resident %.1f MiB",
+                    playFrames,(unsigned long long)(reads-readBase),(bytes-inflateBase)/1048576.,
+                    (unsigned long long)pendingPeak,(int)MEM32(0xCA823C),
+                    (unsigned long long)loadPeak,MEM32(0x173A654)/1048576.);
+            readBase=reads; inflateBase=bytes; pendingPeak=loadPeak=0;
+        }
+    }
     void_com_release(&swap->base);
     last_end = t2;
     static uint32_t slow_dumps;

@@ -8,6 +8,9 @@ struct Feed {
     std::thread worker;
     Feed(const Entry& e,bool loop,const std::string& path):ring(size_t(capacity)*e.ch){
         worker=std::thread([this,e,loop,path]{
+#ifdef __ANDROID__
+            void_native_worker_affinity_apply();
+#endif
             try{produce(e,loop,path);}catch(...){LOG("Music stream allocation failed");}
             if(!published&&!cancel)LOG("Failed to stream %s/%s/%s",e.project,e.eventGroup,e.leaf);
             ended=true;

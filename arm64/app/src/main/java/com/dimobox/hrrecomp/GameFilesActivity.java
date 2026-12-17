@@ -99,6 +99,23 @@ public final class GameFilesActivity extends Activity {
                 .setPositiveButton("Запустить", (dialog, which) -> launch(dir))
                 .setNegativeButton("Отмена", null).show();
         });
+        Button frameReport = new Button(this);
+        frameReport.setText("FPS последней игры");
+        frameReport.setOnClickListener(v -> {
+            frameReport.setEnabled(false);
+            File log=gameLogFile();
+            new Thread(()->{
+                String data=FrameReport.read(log);
+                runOnUiThread(()->{
+                    frameReport.setEnabled(true);
+                    if (isFinishing() || isDestroyed() || !resumed) return;
+                    AlertDialog report=new AlertDialog.Builder(this).setTitle("FPS последней игры")
+                        .setMessage(data).setPositiveButton("Закрыть",null).show();
+                    TextView text=report.findViewById(android.R.id.message);
+                    if(text!=null)text.setTextIsSelectable(true);
+                });
+            },"HR frame report").start();
+        });
         gameLog = new Button(this);
         gameLog.setText("Журнал игры");
         gameLog.setOnClickListener(v -> showLog(gameLogFile(), "Журнал игры"));
@@ -133,7 +150,7 @@ public final class GameFilesActivity extends Activity {
         prepare.setOnClickListener(v -> prepareFiles());
 
         launcher = new Launcher(this,this::showCredits);
-        launcher.build(status,play,checkGraphics,checkRuntime,checkInput,gameLog,probeLog,showRuntimeLog,
+        launcher.build(status,play,checkGraphics,checkRuntime,checkInput,frameReport,gameLog,probeLog,showRuntimeLog,
                 new android.view.View[]{help,browse,locations,path,save,check,prepare});
     }
 
@@ -237,7 +254,7 @@ public final class GameFilesActivity extends Activity {
                 + "Оригинальная игра — Flying Wild Hog\n"
                 + "Hard Reset Redux в Steam";
         SpannableString links = new SpannableString(text);
-        addLink(links, "GitHub проекта", "https://github.com/Dimobox-official/DimoboxHRRedux");
+        addLink(links, "GitHub проекта", "https://github.com/Dimobox-official/Dimobox-HR-recompilated");
         addLink(links, "Telegram", "https://t.me/dimobox_official");
         addLink(links, "YouTube", "https://www.youtube.com/@dimabox_tests");
         addLink(links, "Hard Reset Redux в Steam", "https://store.steampowered.com/app/407810/Hard_Reset_Redux/");
@@ -279,7 +296,8 @@ public final class GameFilesActivity extends Activity {
                 try {
                     GameFiles.configureDisplay(gameLogFile().getParentFile(),
                         getSharedPreferences("renderer",0).getBoolean("offline",true),
-                        getSharedPreferences("renderer",0).getString("videoProfile","fast"),
+                        GameRefresh.smooth(getSharedPreferences("renderer",0)) ? "smooth60"
+                            : getSharedPreferences("renderer",0).getString("videoProfile","fast"),
                         getSharedPreferences("renderer",0).getBoolean("lampBind",true));
                     try {
                         String status=MenuGlass.prepare(dir,gameLogFile().getParentFile(),

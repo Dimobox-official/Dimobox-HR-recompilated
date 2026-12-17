@@ -1,5 +1,7 @@
 // Event playback for the local AArch64 port. No FMOD SDK or Windows DLLs.
 #include "mp2.h"
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cmath>
@@ -8,6 +10,7 @@
 #include <cctype>
 #include <memory>
 #include <map>
+#include <unordered_map>
 #include <string>
 #include <future>
 #include <thread>
@@ -16,6 +19,7 @@
 #ifdef __ANDROID__
 #include <aaudio/AAudio.h>
 #include <android/log.h>
+extern "C" int void_native_worker_affinity_apply(void);
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO,"HRaudio",__VA_ARGS__)
 #else
 #define LOG(...) std::fprintf(stderr,__VA_ARGS__)
@@ -36,6 +40,18 @@ struct Entry {
 const Entry entries[]={
 #include "events.inc"
 };
+// Preserve catalogue order within each name. Variant selection uses this
+// order even when two projects have a sample with the same leaf.
+using EventIndex=std::unordered_map<std::string,std::vector<const Entry*>>;
+const EventIndex& eventIndex(){
+    static const EventIndex index=[]{
+        EventIndex byName;
+        byName.reserve(sizeof(entries)/sizeof(*entries));
+        for(const auto& e:entries)byName[e.leaf].push_back(&e);
+        return byName;
+    }();
+    return index;
+}
 struct Pcm {
     std::vector<int16_t> s;
     int rate=0,ch=0;
@@ -46,6 +62,31 @@ std::string location;
 std::map<unsigned,std::weak_ptr<Pcm>> cache;
 std::shared_ptr<Pcm> recent[32];
 unsigned ring=0;
+// Strong references for long billboard clips, most recently used first.
+// The control mutex protects these and the offset lookup. Tracks keep their
+// own reference, so evicting an entry cannot interrupt playback.
+std::array<std::shared_ptr<Pcm>,8> recentAds;
+unsigned adReports=0;
+void retainAd(const std::shared_ptr<Pcm>& p){
+    size_t remaining=8u*1024*1024;
+    if(p->s.capacity()>remaining/sizeof(int16_t))return;
+    auto it=std::find(recentAds.begin(),recentAds.end(),p);
+    if(it==recentAds.end()){
+        it=recentAds.end()-1;
+        *it=p;
+    }
+    std::rotate(recentAds.begin(),it,it+1);
+    for(auto& slot:recentAds){
+        if(!slot)break;
+        size_t bytes=slot->s.capacity()*sizeof(int16_t);
+        if(bytes>remaining){
+            // Evict the whole older suffix to keep the live prefix contiguous.
+            remaining=0;
+            slot.reset();
+        }
+        else remaining-=bytes;
+    }
+}
 bool ready=false;
 std::shared_future<std::shared_ptr<Pcm>> menu;
 std::shared_ptr<Pcm> readSample(const Entry &e,const std::string& path){
@@ -72,12 +113,28 @@ std::shared_ptr<Pcm> readSample(const Entry &e,const std::string& path){
     if(p->s.size()>size_t(e.frames)*p->ch)p->s.resize(size_t(e.frames)*p->ch);
     return p;
 }
-std::shared_ptr<Pcm> decode(const Entry &e){
-    if(auto p=cache[e.offset].lock())return p;
-    auto p=(e.isMenu()&&menu.valid())?menu.get():readSample(e,location);
-    if(!p)return {};
-    cache[e.offset]=p;
-    if(p->s.size()<512000)recent[ring++%32]=p;
+std::shared_ptr<Pcm> decode(const Entry &e,bool* cacheHit=nullptr){
+    auto p=cache[e.offset].lock();
+    if(cacheHit)*cacheHit=bool(p);
+    if(!p){
+        if(e.isMenu()&&menu.valid())p=menu.get();
+        else{
+#ifdef __ANDROID__
+            const auto start=std::chrono::steady_clock::now();
+#endif
+            p=readSample(e,location);
+#ifdef __ANDROID__
+            const auto us=std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now()-start).count();
+            if(us>=5000)LOG("sync decode %s/%s codec=%u us=%lld ok=%d\n",
+                e.project,e.leaf,e.codec,(long long)us,int(bool(p)));
+#endif
+        }
+        if(!p)return {};
+        cache[e.offset]=p;
+        if(p->s.size()<512000)recent[ring++%32]=p;
+    }
+    if(e.codec==11&&p->s.size()>=512000&&!std::strncmp(e.leaf,"ad_",3))retainAd(p);
     return p;
 }
 #include "feed.inc"
@@ -244,6 +301,9 @@ extern "C" int hr_audio_open(){
             // Preload outside the mixer callback while the game starts.
             try{
                 menu=std::async(std::launch::async,[entry,path=location]{
+#ifdef __ANDROID__
+                    void_native_worker_affinity_apply();
+#endif
                     try{return readSample(entry,path);}catch(...){return std::shared_ptr<Pcm>{};}
                 }).share();
             }catch(...){LOG("Music preload unavailable, using synchronous decode");}
@@ -260,6 +320,8 @@ extern "C" void hr_audio_shutdown(){
     for(auto& t:tracks)t={};
     for(auto& report:reports)report={};
     for(auto& p:recent)p.reset();
+    for(auto& p:recentAds)p.reset();
+    adReports=0;
     cache.clear();
     ready=false;
 }
@@ -302,8 +364,11 @@ extern "C" unsigned hr_audio_event(const char* path){
     std::string leaf=sep==s.npos?s:s.substr(sep+1);
     std::vector<const Entry*> matches;
     int best=-1;
-    for(auto& e:entries){
-        if(leaf!=e.leaf)continue;
+    const auto& index=eventIndex();
+    const auto named=index.find(leaf);
+    if(named==index.end())return 0;
+    for(const Entry* candidate:named->second){
+        const auto& e=*candidate;
         std::string project=std::string(e.project)+"/";
         int score=s.find(project)!=s.npos?4:0;
         if(s.find(e.group)!=s.npos)score+=2;
@@ -340,15 +405,16 @@ extern "C" int hr_audio_start(unsigned id){
     if(!e)return 0;
     std::shared_ptr<Feed> feed;
     std::shared_ptr<Pcm> p;
+    bool cacheHit=false;
     if(e->streaming()){
         bool loop=false;
         {std::lock_guard<std::mutex> lk(state);if(auto t=find(id))loop=t->loop;else return 0;}
         try{feed=std::make_shared<Feed>(*e,loop,location);}catch(...){return 0;}
     }else{
-        p=decode(*e);
+        p=decode(*e,&cacheHit);
         if(!p)return 0;
     }
-    std::lock_guard<std::mutex> lk(state);
+    std::unique_lock<std::mutex> lk(state);
     auto t=find(id);
     if(!t)return 0;
     if(e->isMenu()){
@@ -356,6 +422,11 @@ extern "C" int hr_audio_start(unsigned id){
         LOG("music/music/menu started volume=%.3f paused=%d\n",t->volume*e->gain,int(t->paused));
     }
     t->feed.swap(feed);t->sample=p;t->frame=0;t->running=true;
+    lk.unlock();
+    if(adReports<24&&!std::strncmp(e->leaf,"ad_",3)){
+        ++adReports;
+        LOG("ad start %s/%s id=%08x hit=%d\n",e->project,e->leaf,id,int(cacheHit));
+    }
     return 1;
 }
 extern "C" int hr_audio_command(unsigned id,int command,float f,const float* v){

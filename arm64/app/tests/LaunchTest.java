@@ -14,16 +14,9 @@ public final class LaunchTest {
     static void testMenu() {
         int w = 3392, h = 2400; // landscape tablet
         MenuInput first = new MenuInput(false,16);
-        expect(!first.openTitle(12,0,true) && !first.openTitle(12,500,true),"wait for title animation");
-        expect(!first.openTitle(8,600,true) && !first.openTitle(8,800,false),"title focus loss");
-        expect(!first.openTitle(8,900,true) && !first.openTitle(8,1100,true) && first.openTitle(8,4000,true),"automatic title");
-        expect(!first.openTitle(8,7500,true) && !first.expectsKey(8),"never choose a menu item automatically");
-        MenuInput manual = new MenuInput(false,16);
-        manual.keySent(12);
-        expect(!manual.openTitle(8,0,true) && !manual.openTitle(8,3600,true),"no duplicate after manual key");
-        MenuInput resumed = new MenuInput(false,16);
-        resumed.sceneChanged(33);
-        expect(!resumed.openTitle(8,0,true) && !resumed.openTitle(8,3600,true),"no auto key after gameplay");
+        expect(!first.expectsKey(12) && !first.expectsKey(8), "native menu has no title pulse");
+        expect(first.begin(8,3,w/2,h/2,w,h)==MenuInput.Action.MOVE &&
+            first.update(8,3,w/2,h/2,w,h,true)==MenuInput.Action.CLICK, "first tap selects a menu item");
         MenuInput p = new MenuInput(false, 16);
         expect(!MenuInput.menu(-1) && !MenuInput.menu(0), "uninitialized SDL");
         expect(MenuInput.menu(8) && MenuInput.menu(12), "main menu with and without pause");
@@ -32,10 +25,9 @@ public final class LaunchTest {
                 && !MenuInput.sameMenu(8,16), "reject delayed clicks after a scene change");
         expect(MenuInput.menu(36) && !MenuInput.menu(33) && MenuInput.playing(33), "pause vs gameplay");
         expect(!MenuInput.menu(16) && !MenuInput.menu(80), "loader and clip");
-        expect(p.begin(12, 4, 1500, 2110, w, h) == MenuInput.Action.NONE, "title has no mouse");
-        expect(p.update(8, 4, 1501, 2120, w, h, true) == MenuInput.Action.CONTINUE, "title sends enter");
-        p.keySent(8);
-        expect(!p.expectsKey(8) && p.expectsKey(34), "title and loader are distinct");
+        expect(p.begin(34, 4, 1500, 2110, w, h) == MenuInput.Action.NONE, "waiting prompt has no mouse");
+        expect(p.update(34, 4, 1501, 2120, w, h, true) == MenuInput.Action.CONTINUE, "real prompt still accepts enter");
+        expect(!p.expectsKey(8) && p.expectsKey(34), "main menu and loader are distinct");
         for (boolean fill : new boolean[]{true, false}) {
             int vw = MenuInput.viewportWidth(w, h, fill), vh = MenuInput.viewportHeight(w, h, fill);
             expect(vw == 3392 && vh == (fill ? 2400 : 1908), "correct SDL bounds");
@@ -60,7 +52,6 @@ public final class LaunchTest {
         p.begin(8, 3, 10, 10, w, h);
         expect(p.update(33, 3, 10, 10, w, h, true) == MenuInput.Action.NONE, "no tap leaks into gameplay");
         p = new MenuInput(true, 16);
-        p.sceneChanged(33);
         expect(!p.expectsKey(36) && !p.expectsKey(8), "pause and return to menu after level");
         p.begin(36, 1, 100, 100, w, h);
         expect(p.update(36, 1, 101, 102, w, h, true) == MenuInput.Action.CLICK
@@ -117,9 +108,38 @@ public final class LaunchTest {
         expect(skip.tick(20,14050,true), "natural playback end after stable prompt");
     }
 
+    static void testProfiles() {
+        expect(EngineLaunch.preferSmooth60("SM8550-AB","unknown") &&
+           EngineLaunch.preferSmooth60("SM8550","unknown") &&
+           EngineLaunch.preferSmooth60("Snapdragon 8 Gen 2","unknown") &&
+           EngineLaunch.preferSmooth60(null,"23113RKC6G") &&
+           EngineLaunch.preferSmooth60("unknown","POCO F6 Pro"),"SM8550 and POCO aliases");
+        expect(!EngineLaunch.preferSmooth60("SM8850P","other tablet") &&
+           !EngineLaunch.preferSmooth60("SM85500","POCO F6") &&
+           !EngineLaunch.preferSmooth60(null,null),"other and unknown devices");
+        expect("540".equals(EngineLaunch.scenePreset(true,"0")) &&
+           "480".equals(EngineLaunch.scenePreset(true,"480")) &&
+           "900".equals(EngineLaunch.scenePreset(false,"900")),"60 FPS preset preserves manual choice");
+        for(int[] size:new int[][]{{3200,1440},{3392,2400},{1920,1080},{1280,720},{2560,1600},{2400,1080},
+                {2340,1080},{2048,1536},{1860,1728},{2520,1080},{1920,1200},{1280,800},{960,540},{854,480},{2160,1080},{2208,1768}}) {
+            for (String preset:new String[]{"480","540","720","900","1080","0"}) {
+                EngineLaunch.Mode m=EngineLaunch.mode(size[0],size[1],preset);
+                int want="0".equals(preset)?size[1]:Integer.parseInt(preset);
+                String label=Arrays.toString(size)+" "+preset;
+                expect(m.width>=1024 && m.height>=600 && m.scale>=40 && m.scale<=100,label+" supported mode");
+                expect(m.sceneHeight()==want,label+" scene height");
+                expect(Math.abs(m.width-(double)m.height*size[0]/size[1])<=.501,label+" camera aspect");
+                expect(Math.abs(m.sceneWidth()-(double)want*size[0]/size[1])<=2.1,label+" render aspect");
+                if ("0".equals(preset) && size[0]>=1024 && size[1]>=600)
+                    expect(m.width==size[0] && m.height==size[1] && m.scale==100,label+" native");
+            }
+        }
+    }
+
     public static void main(String[] args) {
         testMenu();
         testLevelSkip();
-        System.out.println("Menu and loading checks passed: " + checked);
+        testProfiles();
+        System.out.println("Menu, loading, resolution and device profile checks passed: " + checked);
     }
 }

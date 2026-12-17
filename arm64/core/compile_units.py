@@ -16,11 +16,13 @@ RUNTIME = HERE.parents[1] / "lift/deps/host/runtime"
 FLAGS = ["--target=aarch64-linux-android26","-std=gnu11","-fPIC","-fno-strict-aliasing",
          "-fwrapv","-ffp-contract=off","-Wno-unknown-attributes","-Wno-empty-body",
          "-Werror=implicit-function-declaration"]
-CHANGED = {2,4,79,81,89,91,202,210,211,212,239,247,264,266,288,291,293}
+CHANGED = {2,4,74,79,81,89,91,202,210,211,212,239,247,264,266,288,291,293}
 
 
-# Scripting, rendering, visibility, HUD and their most frequently referenced helpers.
-FAST_UNITS = frozenset({0,1,2,3,4,5,6,7,9,10,16,17,19,22,23,25,*range(68,79),*range(92,100),*range(198,264)})
+# Include the geometry and physics code active for the first few seconds.
+SCENE_UNITS = frozenset({14,15,82,87,117,118,121,128,130,146,152,153,154,155,175,178,189})
+PLAIN_UNITS = SCENE_UNITS | {*range(68,79),*range(92,100),208,210,239,247,237,240,243}
+FAST_UNITS = SCENE_UNITS | {0,1,2,3,4,5,6,7,9,10,16,17,19,22,23,25,*range(68,79),*range(92,100),*range(198,264)}
 def compile_all(sources, output, includes, compiler, jobs, opt, cache=False):
     output.mkdir(exist_ok=True,parents=True)
     if cache:
@@ -37,7 +39,7 @@ def compile_all(sources, output, includes, compiler, jobs, opt, cache=False):
         args=[compiler,*FLAGS,opt]
         if fast:
             args=[compiler,*FLAGS,"-O2","-DRECOMP_LOCAL_REGS","-DRECOMP_PLAIN_STACK"]
-            if int(src.stem[5:]) in {*range(68,79),*range(92,100),208,210,239,247}:
+            if int(src.stem[5:]) in PLAIN_UNITS:
                 args.append("-DRECOMP_PLAIN_MEMORY")
         if cache:
             identity=src.read_bytes()
