@@ -20,6 +20,7 @@ if(!raw.includes(mark))throw Error('platform_win.cpp mapKey changed')
 const bound=raw.replace(mark,mark+'\n    if(vk>=VK_OEM_1 && vk<=VK_OEM_8)return 1000+int(vk);')+'\n'+readFileSync('sandbox/bindings.inc','utf8')
 if(!existsSync(win)||readFileSync(win,'utf8')!==bound)writeFileSync(win,bound)
 const flags=['--target=x86_64-w64-windows-gnu','-std=c++17','-O2','-fms-extensions','-DNDEBUG','-D_FILE_OFFSET_BITS=64','-D_SQ64','-DNOMINMAX','-DHR_PC','-D_USE_MATH_DEFINES','-Wno-macro-redefined','-Wno-narrowing','-Wno-deprecated-declarations','-Wno-unknown-pragmas','-Wno-format','-I'+pc+'/compat','-I'+pc,'-I'+eng,'-I'+src,'-I'+sq,'-I'+xr+'/include']
+flags.push('-Isandbox')
 const sources=[
  ...readFileSync(pc+'/CMakeLists.txt','utf8').match(/set\(SRC ([^)]*)\)/)[1].trim().split(/\s+/).map(f=>eng+'/'+f),
  ...readdirSync(sq).filter(f=>f.endsWith('.cpp')).map(f=>sq+'/'+f),

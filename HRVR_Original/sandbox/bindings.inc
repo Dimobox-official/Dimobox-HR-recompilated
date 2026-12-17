@@ -1,3 +1,15 @@
+// A menu click can return to mouse look before WM_LBUTTONUP is delivered.
+// Drop the window's drag capture before applyCapture cancels that touch.
+void dimoboxMouseMode(bool on) {
+    if(on && gTouchDown && GetCapture()==gWnd) ReleaseCapture();
+    gWantCapture=on;
+    applyCapture();
+    // WM_SETCURSOR may have set the shape to null while playing. Show the
+    // real cursor immediately, even when the mouse hasn't moved since Esc.
+    if(!on && gFocus && !gMinimized && GetForegroundWindow()==gWnd)
+        SetCursor(gHrCursor);
+}
+
 // mapKey belongs to the Windows implementation of the port.
 int dimoboxWeaponKey(int key) {
     static const char* names[]={"pistol","357","smg1","ar2","shotgun","crossbow","rpg","grenade",

@@ -1,27 +1,4 @@
-// Screen geometry is identical for touch, controller navigation and desktop clicks.
-static const char* const sbTabs[]={"Инструменты","Объекты","NPC","Мир и свет","Half-Life 2","Игрок и читы","Погода","HL2 и физика","Каталог HL2"};
-static constexpr int sbCatalogTab=8;
-static constexpr int sbTabCount=int(sizeof(sbTabs)/sizeof(sbTabs[0]));
-static constexpr float sbTabPitch=.652f/sbTabCount;
-struct SbLayout {
-    float x,y,w,h,tab,step,r,gap;
-    SbLayout(int width,int height) {
-        h=height*.846f;w=std::min(width*.9f,h*1.83f);x=(width-w)*.5f;y=(height-h)*.5f;
-        tab=w*.216f;gap=h*.018f;step=(w-tab-4*gap)/3;r=.198f*h;
-    }
-    int hit(float mx,float my)const{
-        float u=mx-x,v=my-y;
-        if(v<0||u<0||u>w||v>h)return -1;
-        if(v<.152f*h && u>w-.17f*h)return 99;
-        v-=h*.184f;
-        if(v<0)return -1;
-        if(u<tab&&v<.652f*h)return 20+std::min(sbTabCount-1,int(v/(sbTabPitch*h)));
-        u-=tab+gap;
-        int col=int(u/(step+gap)),row=int(v/(r+gap));
-        if(u>=0&&col<3&&row<3&&u-col*(step+gap)<step&&v-row*(r+gap)<r)return row*3+col;
-        return -1;
-    }
-};
+#include "sandbox_pointer.h"
 static void sbBegin(App& a,int w,int h){
     glDisable(GL_CULL_FACE);glDisable(GL_DEPTH_TEST);glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
@@ -52,11 +29,12 @@ static const char* const sbCells[][9]={
 static_assert(sizeof(sbCells)/sizeof(sbCells[0])==sbTabCount);
 void Sandbox::toggle(App& a){
     if(!active)return;
-    open=!open;releaseControls(a);lockFire=true;rep=0;
+    open=!open;releaseControls(a);lockFire=true;rep=0;hovered=-1;
     a.mBtnPrev=gMouseBtn.load();
     if(open) a.game.stopSounds();
 }
 void Sandbox::key(App& a,int k){
+    hovered=-1;
     if(k==AKEYCODE_ESCAPE||k==AKEYCODE_BACK){toggle(a);return;}
     if(k==AKEYCODE_Q||k==AKEYCODE_E||k==AKEYCODE_TAB){tab=(tab+(k==AKEYCODE_Q?sbTabCount-1:1))%sbTabCount;cell=0;}
     if(k==AKEYCODE_DPAD_LEFT||k==AKEYCODE_A)cell=(cell+8)%9;
@@ -67,7 +45,7 @@ void Sandbox::key(App& a,int k){
     if(k>=AKEYCODE_1&&k<AKEYCODE_1+9)action(a,k-AKEYCODE_1);
 }
 void Sandbox::tap(App& a,float x,float y){
-    int i=SbLayout(a.W,a.H).hit(x,y);
+    int i=sbPointerLayout(a).hit(x,y);
     if(i==99||i<0){if(i==99)toggle(a);return;}
     if(i>=20){tab=i-20;cell=0;return;}
     cell=i;action(a,i);
@@ -225,7 +203,13 @@ void Sandbox::drawMenu(App& a,int w,int h,bool vr){
     sbRect(a,0,0,w,h,0x00080f,.58f);
     sbRect(a,x,y,L.w,b,0x06161f,.96f);sbRect(a,x,y,L.w,b*.005f,cyan);
     sbRect(a,x,y+.151f*b,L.w,1,0x295160);
-    for(int i=0;i<sbTabCount;i++)if(i==tab){
+    const int hover=vr ? -1 : hovered;
+    if(hover==99)sbRect(a,x+L.w-.17f*b,y+.006f*b,.17f*b,.142f*b,0x443329);
+    for(int i=0;i<sbTabCount;i++)if(i==tab || hover==20+i){
+        if(i!=tab){
+            sbRect(a,x,top+sbTabPitch*b*i,L.tab,(sbTabPitch-.006f)*b,0x1c4855);
+            continue;
+        }
         sbRect(a,x,top+sbTabPitch*b*i,L.tab,(sbTabPitch-.006f)*b,0x133743);
         sbRect(a,x,top+sbTabPitch*b*i,.007f*b,(sbTabPitch-.006f)*b,orange);
     }
@@ -242,7 +226,7 @@ void Sandbox::drawMenu(App& a,int w,int h,bool vr){
     label(title,x+.032f*b,y+.08f*b,.066f,L.w*.43f,white);
     label(hr::chapterId(a.levels[a.levelIdx])+"    /    "+std::to_string(activeCount())+" из 64",x+L.w-.19f*b,y+.083f*b,.036f,L.w*.46f,cyan,2);
     label("X",x+L.w-.08f*b,y+.08f*b,.057f,.08f*b,orange,1);
-    for(int i=0;i<sbTabCount;i++)label(sbTabs[i],x+.032f*b,top+(.044f+i*sbTabPitch)*b,.039f,L.tab-.052f*b,i==tab?white:muted);
+    for(int i=0;i<sbTabCount;i++)label(sbTabs[i],x+.032f*b,top+(.044f+i*sbTabPitch)*b,.039f,L.tab-.052f*b,i==tab||hover==20+i?white:muted);
     const bool fx[]={rain,night,post,quality.bloom,hdr,reflect,quality.vignetteAmount>.01f,quality.fxaa};
     const bool skyFx[]={rain&&!storm,snow,storm,night,night&&moon,night&&stars,mist};
     for(int i=0;i<9;i++){
@@ -267,7 +251,7 @@ void Sandbox::drawMenu(App& a,int w,int h,bool vr){
         label(name,l+.026f*b,t+.131f*b,.045f,L.step-.045f*b,tab==sbCatalogTab&&i>=PageSize?cyan:white);
     }
     label(tab==sbCatalogTab&&catalog.empty()?"Для каталога нужен локальный импорт props.bin":tab==6?"Выберите осадки и время суток. Луна и звёзды включают ночной режим.":a.time<noticeTo?notice:
-        tab==sbCatalogTab?(vr?"Курок   Выбрать     Нижний ряд   Страницы     B   Назад":"1–6   Создать     7 / 9   Страницы     8   В начало     Esc   Закрыть"):
+        tab==sbCatalogTab?(vr?"Курок   Выбрать     Нижний ряд   Страницы     B   Назад":"ЛКМ   Выбрать     Нижний ряд   Страницы     Esc   Закрыть"):
         vr?"Стик   Выбор     X / A   Раздел     Курок   Принять     B   Назад":
-        "Q / E    Раздел       1–9    Действие       Esc    Закрыть",x+.035f*b,y+.922f*b,.032f,L.w-.07f*b,muted);
+        "ЛКМ   Выбрать     Q / E   Раздел     1–9   Действие     Esc   Закрыть",x+.035f*b,y+.922f*b,.032f,L.w-.07f*b,muted);
 }

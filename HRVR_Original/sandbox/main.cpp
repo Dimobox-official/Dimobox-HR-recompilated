@@ -84,6 +84,10 @@ extern "C" JNIEXPORT void JNICALL Java_com_dimobox_hrmobile_MainActivity_nativeM
 }
 // захват мыши: MainActivity.setMouseCapture(on) — в игре курсор скрыт и двигает обзор
 static void setMouseCapture(android_app* app, bool on) {
+#if defined(HR_PC) && defined(_WIN32)
+    extern void dimoboxMouseMode(bool);
+    dimoboxMouseMode(on);
+#else
     if (!app || !app->activity) return;
     JavaVM* vm = app->activity->vm; JNIEnv* env = nullptr;
     if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) return;
@@ -93,6 +97,7 @@ static void setMouseCapture(android_app* app, bool on) {
     if (env->ExceptionCheck()) env->ExceptionClear();
     if (cls) env->DeleteLocalRef(cls);
     vm->DetachCurrentThread();
+#endif
 }
 // ссылка в браузере: MainActivity.openUrl(url)
 static void openUrl(android_app* app, const char* url) {
@@ -3156,6 +3161,16 @@ static void frame(App& a) {
     const bool vrOn = vrBegin(gVr.f);
     if (vrOn) vrProgInit(); else a.game.vr = false;
 
+    // Menus, loading screens and VR return before the gameplay input block.
+    // Switch modes here so the pointer is always free on those screens.
+    const bool mouseLook=sbMouseLook(a,vrOn);
+    if(a.captureSent!=int(mouseLook)){
+        setMouseCapture(a.app,mouseLook);
+        a.captureSent=int(mouseLook);
+        gMouseDx=0;gMouseDy=0;gMouseWheel=0;
+        a.mBtnPrev=gMouseBtn.load();
+    }
+
     if (a.introIdx >= 0) {
         if (vrOn) { vrReadHands(dt); if (vrAnyPress()) a.load.tap(); }   // интро до главного меню; касание — пропустить целиком
         static const char* IV[3][2] = {{"data/cs/intro_fwh.avi", "intro_fwh"}, {"data/cs/gambitious_logo_hr.avi", "GambitiousLogoHR"}, {"data/cs/intro_hr.avi", "intro_hr"}};
@@ -3382,11 +3397,9 @@ static void frame(App& a) {
     }
 
     {   // мышь: захват в игре, обзор, кнопки, колесо
-        int want = (!a.inMenu && !a.upgradeOpen && !a.sb.open && !a.load.active() && a.introIdx < 0) ? 1 : 0;
-        if (want != a.captureSent) { a.captureSent = want; setMouseCapture(a.app, want != 0); }
         float mdx = gMouseDx.exchange(0.f), mdy = gMouseDy.exchange(0.f), mw = gMouseWheel.exchange(0.f);
         int mb = gMouseBtn.load();
-        if (want) {
+        if (mouseLook) {
             float k = 0.0022f * a.menu.flags.sens;
             a.yaw -= mdx * k; a.pitch -= mdy * k * a.menu.controls.yFactor();
             a.pitch = std::max(-1.5f, std::min(1.5f, a.pitch));
@@ -4212,6 +4225,11 @@ static int32_t onInput(android_app* app, AInputEvent* ev) {
         if ((src & AINPUT_SOURCE_MOUSE) == AINPUT_SOURCE_MOUSE && (c0 == AMOTION_EVENT_ACTION_HOVER_MOVE || c0 == AMOTION_EVENT_ACTION_SCROLL
             || c0 == AMOTION_EVENT_ACTION_HOVER_ENTER || c0 == AMOTION_EVENT_ACTION_HOVER_EXIT)) {
             if (c0 == AMOTION_EVENT_ACTION_HOVER_MOVE && a.inMenu && a.menuOk) a.menu.hover(cbMenuX(a, AMotionEvent_getX(ev, 0)), AMotionEvent_getY(ev, 0));
+            else if(a.sb.open && !vrActive() && !a.defeat.on) {
+                a.sb.hovered=c0==AMOTION_EVENT_ACTION_HOVER_EXIT ? -1 :
+                    sbPointerLayout(a).hit(cbMenuX(a,AMotionEvent_getX(ev,0)),AMotionEvent_getY(ev,0));
+                if(a.sb.hovered>=0 && a.sb.hovered<9)a.sb.cell=a.sb.hovered;
+            }
             else if (c0 == AMOTION_EVENT_ACTION_HOVER_MOVE && a.upgradeOpen) {
                 int idx = terminalHit(a,cbMenuX(a,AMotionEvent_getX(ev,0)),AMotionEvent_getY(ev,0));
                 if (idx >= 0 && idx < 3) a.upgradeSel = idx;

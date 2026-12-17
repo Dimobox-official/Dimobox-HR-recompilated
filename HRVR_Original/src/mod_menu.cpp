@@ -738,6 +738,7 @@ struct ModMenu::State {
     ComPtr<ID3D11RasterizerState> raster;
     Font font;
     Canvas space;
+    MenuMouse mouse;
     bool main=false,opened=false,pointed=false,pad=false,ready=false;
     float u=-1,v=-1,previousX=-1,previousY=-1;
     unsigned remote=0,held=0;
@@ -869,6 +870,7 @@ bool ModMenu::init(ID3D11Device* device) {
 }
 
 bool ModMenu::open() const { return state_ && state_->opened; }
+bool ModMenu::swallowingClick() const { return state_ && state_->mouse.draining; }
 
 bool ModMenu::point(float u,float v,bool held) {
     if(!state_) return false;
@@ -894,12 +896,14 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
     bool arena=!mainMenu && options.reduxActive;
     if(arena!=s.inArena) {
         s.close();s.main=s.ready=false;s.held=0;
+        s.mouse={};
         s.inArena=arena;
         s.browser={};
         if(arena) s.browser.noticeUntil=GetTickCount64()+6500;
     }
     if((!mainMenu && !arena) || !target) {
         s.close();s.main=s.ready=false;s.held=0;
+        s.mouse={};
         return false;
     }
     if(arena && options.reduxResult) {
@@ -914,7 +918,7 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
     if(!s.main && mainMenu) vrLog("Mods and maps buttons visible");
     s.main=mainMenu;
     float u=pointed?s.u:-1,v=pointed?s.v:-1;
-    bool focused=true;
+    bool focused=true,mouseHeld=false;
     unsigned pad=0,textKey=0;
     if(runtime) {
         auto hwnd=static_cast<HWND>(runtime->get_hwnd());
@@ -937,21 +941,26 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
                     if(vk && vk<256 && runtime->is_key_pressed(vk)) textKey=vk;
                 }
             }
-            if(!pointed && (!arena||s.opened)) {
-                POINT mouse{};RECT rc{};
-                if(GetCursorPos(&mouse) && ScreenToClient(hwnd,&mouse) &&
-                   GetClientRect(hwnd,&rc) && rc.right>0 && rc.bottom>0) {
-                    u=float(mouse.x)/rc.right;v=float(mouse.y)/rc.bottom;
-                }
-                if(runtime->is_mouse_button_down(0)||runtime->is_mouse_button_pressed(0)||
-                   (GetAsyncKeyState(VK_LBUTTON)&0x8000)) input|=click;
+            if(!pointed && (!arena||s.opened||s.mouse.draining)) {
+                // block_input_next_frame freezes the game's GetCursorPos and
+                // suppresses its attempts to recenter. Read the overlay instead.
+                uint32_t px=0,py=0;
+                runtime->get_mouse_cursor_position(&px,&py);
+                RECT rc{};
+                bool inside=GetClientRect(hwnd,&rc) &&
+                    MenuMouse::normalize(px,py,rc.right,rc.bottom,u,v);
+                bool left=runtime->is_mouse_button_down(0)||runtime->is_mouse_button_pressed(0)||
+                          (GetAsyncKeyState(VK_LBUTTON)&0x8000);
+                mouseHeld=left||runtime->is_mouse_button_down(1)||(GetAsyncKeyState(VK_RBUTTON)&0x8000);
+                if(inside && left)input|=click;
             }
             if(!vr) {pad=s.gamepad();input|=pad;}
         }
     }
     const float x=u*s.space.w-s.space.left,y=v*s.space.h-s.space.top;
     const bool moved=std::abs(s.previousX-x)>.75f || std::abs(s.previousY-y)>.75f;
-    if(moved) {s.previousX=x;s.previousY=y;s.pad=false;}
+    if(moved) {s.previousX=x;s.previousY=y;}
+    if((moved || (input&click)) && u>=0 && v>=0)s.pad=false;
     int entry=focused && mainMenu?s.space.entry(u,v):-1;
     unsigned pressed=s.ready && focused ? input&~s.held : 0;
     s.ready=focused;s.held=input;
@@ -965,7 +974,8 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
             s.browser.noticeUntil=0;
             vrLog("Redux spawn panel opened in %s, catalog=%u",vr?"VR":"PC",unsigned(options.catalog.size()));
         } else if(s.opened && s.browser.act(options,pressed,textKey,x,y,moved))s.close();
-        if(runtime && focused && (wasOpen||s.opened))runtime->block_input_next_frame();
+        bool capture=s.mouse.capture(wasOpen||s.opened,!vr && mouseHeld);
+        if(runtime && focused && capture)runtime->block_input_next_frame();
         if(!s.opened && GetTickCount64()>=s.browser.noticeUntil)return false;
         if(!s.render(target,desc,options,vr,-1,x,y)) {
             vrLog("Redux spawn panel render failed");
@@ -1055,7 +1065,8 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
             }
         }
     }
-    if(runtime && focused && (wasOpen || s.opened || entry>=0)) runtime->block_input_next_frame();
+    bool capture=s.mouse.capture(wasOpen||s.opened||entry>=0,!vr && mouseHeld);
+    if(runtime && focused && capture)runtime->block_input_next_frame();
     if(!s.render(target,desc,options,vr,entry,x,y)) {
         vrLog("Mods render failed");
         state_.reset();
