@@ -43,11 +43,19 @@
  ::CPhysicsContactInfo <- {
     OIDHit=function(h){return h.oid;},HitPos=function(h){return h.point;},EntityHit=function(h) : (body) {return body;}
  };
+ ::QEntityLoader <- { ENTITY_TYPE_SKINNED_MESH=3 };
+ ::QFileSystem.Exist <- function(path) {
+   return path=="mesh.rhm" || path=="physic.hkt" || path=="actor.rhsm" || path=="actor.hkt";
+ };
  ::q_Templates <- {
    id=200,HasTemplate=function(n){return n!="missing";},GetTemplateFile=function(n){return null;},
    CreateFlattenTemplate=function(n) {
-     local npc=n.find("dlc_")==0;
-     local ty=npc ? 1 : (n=="m_native" ? 4 : 2);
+     if (n=="chest01") return {Type=13,Mesh="chest",Physic="chest",Model=null,Skeleton="chest_skeleton",BlendTreeDefinition={}};
+     if (n=="m_native" || n=="m_broken") return {Type=4,EntityType=3,Model=null,
+       Mesh=n=="m_native" ? ["actor"] : ["actor","missing"],Skeleton="actor",Ragdoll="actor"};
+     if (n=="dlc_trooper_melee") return {Type=1,IsPlayer=false,Model="m_broken"};
+     local npc=n.find("dlc_")==0 || n=="construction_ranged" || n=="gorilla_grenadier_jet_1";
+     local ty=npc ? 1 : 2;
      return {Type=ty,Physic="physic",Model=npc ? "m_native" : null,Mesh="mesh",IsPlayer=false,IsFlyer=n.find("bird")!=null,Radius=0.4,
              DieIfNoNavMesh=true};
    },
@@ -98,9 +106,35 @@
  run(13);assert(box.objects.len()==3 && w.objs[205].dead);
  w.objs[202].mark=-1; // reused ID
  run(10);assert(box.objects.len()==0 && !w.objs[202].dead && w.objs[203].dead && w.objs[204].dead);
+ local oldWriter=::QFileWriter;
+ local written={text=""};
+ ::QFileWriter=function(path) : (written) {
+   assert(path=="dimobox_catalog.txt");
+   return {IsInvalid=function(){return false;},Save=function(content) : (written) {written.text=content;}};
+ };
+ ::q_Templates.qm_LazyScriptsLoading <- false;
+ ::q_Templates.qm_mapFiles <- {chest01="scripts/collectable/chest01.nut",barrel="scripts/placeables/barrel.nut"};
+ ::q_Templates.qm_mapLevelFiles <- {dlc_bird_saw_1="scripts/creature/dlc_bird_saw_1.nut"};
+ bridge.catalogRefresh(w,3.0);
+ ::QFileWriter=oldWriter;
+ assert(written.text=="1 3\nProps\tbarrel\nUnavailable\tchest01\nEnemies\tdlc_bird_saw_1\nend\n");
+ assert(bridge.reduxCatalog[1]=="chest01" && bridge.reduxGroups[2]=="Enemies");
  bridge.reduxCatalog <- ["m_native","missing"];
  run(100);run(101,2);run(102,2);
  assert(box.objects.len()==1 && w.objs[206].t.Model=="m_native");
+ bridge.reduxCatalog.resize(664,"missing");
+ bridge.reduxCatalog[267]="chest01";
+ bridge.reduxCatalog[268]="dlc_trooper_melee";
+ bridge.reduxCatalog[302]="construction_ranged";
+ bridge.reduxCatalog[663]="gorilla_grenadier_jet_1";
+ run(367,2);assert(box.error=="missing physics chest01");
+ run(368,2);assert(box.error=="missing mesh dlc_trooper_melee");
+ run(402,2);assert(box.error=="unverified arena AI construction_ranged");
+ run(763,2);assert(box.error=="unverified arena AI gorilla_grenadier_jet_1");
+ assert(::q_Templates.id==206 && box.objects.len()==1);
+ assert(bridge.reduxSpawnError({Type=2,Mesh="mesh",MeshPhysic=true},"test")=="missing collision mesh");
+ assert(bridge.reduxSpawnError({Type=2,Mesh="mesh",Physic="physic",Skeleton="absent"},"test")=="missing Skeleton");
+ assert(bridge.reduxSpawnError({Type=2,Mesh={EntityType=3,Mesh="actor",Skeleton="actor"}},"test")==null);
  local camera={p=::Vector(0,0,0),
    GetId=function(){return 96;},
    GetPosition=function(){return p;},GetWorldPosition=function(){return p+::Vector(0,0,1.8);},
@@ -163,6 +197,8 @@
    run(6);
    local npc=w.objs[box.objects[0].oid];
    assert(npc.t.DieIfNoNavMesh==(n<15));
+   assert((bridge.reduxSpawnError(npc.t,"dlc_gorilla_grenadier")!=null)==(n>=15));
+   assert(bridge.reduxSpawnError(npc.t,"gorilla_grenadier")==null);
    w.area=null;
    bridge.reduxTick(w,null,dat,8.0,true);
    assert(!box.map && !box.pending && box.objects.len()==0);

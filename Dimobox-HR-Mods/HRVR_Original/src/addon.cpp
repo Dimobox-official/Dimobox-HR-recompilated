@@ -44,8 +44,12 @@ struct Bridge {
         preview=emulate;
         device=reinterpret_cast<ID3D11Device*>(rt->get_device()->get_native());
         controls.settings.load();
+        controls.motion.eyeCm=std::clamp(int(GetPrivateProfileIntW(L"VR",L"EyeHeightCm",185,L".\\DimoboxVR.ini")),140,205);
+        controls.motion.reticle=std::clamp(int(GetPrivateProfileIntW(L"VR",L"ReticlePercent",50,L".\\DimoboxVR.ini")),0,100);
         mod=mods::enabled();flat=mod && !preview && GetEnvironmentVariableW(L"DIMOBOX_MOD_FLAT",nullptr,0)>0;
-        vrLog("Dimobox Redux 0.6.2  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
+        vrLog("Dimobox Redux 0.6.3  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
+        if(!flat) vrLog("VR standing eyes=%d cm, reticle=%d%%, vertical FOV=%.1f",
+                         controls.motion.eyeCm,controls.motion.reticle,controls.settings.vfov);
         if(!device || (!flat && !renderer.init(device))) return false;
         started=GetTickCount64();
         showGloves=(flat || controls.settings.gloves) && gloves.init(device,".",flat);
@@ -273,8 +277,24 @@ struct Bridge {
 };
 std::unique_ptr<Bridge> bridge;
 bool preview=false, enabled=false, handDemo=false;
+// The launcher may request a single video restart from autoexec. Don't
+// create an OpenXR session for the temporary, pre-autoexec swapchain.
+bool waitingForRestart=false;
+Runtime* startupRuntime=nullptr;
+ULONGLONG startupDeadline=0;
 void onFrame(Runtime *rt) {
     if(!enabled || rt->get_device()->get_api()!=reshade::api::device_api::d3d11 || !rt->get_hwnd()) return;
+    if(waitingForRestart) {
+        if(!startupRuntime) {
+            startupRuntime=rt;
+            startupDeadline=GetTickCount64()+10000;
+            vrLog("Waiting for Redux scene resolution");
+        }
+        if(GetTickCount64()<startupDeadline)return;
+        waitingForRestart=false;
+        startupRuntime=nullptr;
+        vrLog("No video restart observed, using current resolution");
+    }
     if(!bridge) {
         bridge=std::make_unique<Bridge>();
         bridge->demo=handDemo;
@@ -283,6 +303,10 @@ void onFrame(Runtime *rt) {
     if(bridge->owner==rt) bridge->present();
 }
 void onDestroy(Runtime *rt) {
+    if(rt==startupRuntime) {
+        waitingForRestart=false;
+        startupRuntime=nullptr;
+    }
     if(bridge && bridge->owner==rt) {
         bridge->stop();
         bridge.reset();
@@ -299,6 +323,7 @@ __declspec(dllexport) bool AddonInit(HMODULE self,HMODULE host) {
     handDemo=std::strcmp(mode,"hands")==0;
     preview=handDemo || std::strcmp(mode,"preview")==0;
     enabled=preview || std::strcmp(mode,"openxr")==0 || (mods::enabled() && std::strcmp(mode,"mods")==0);
+    waitingForRestart=GetEnvironmentVariableW(L"DIMOBOX_VR_RESTART",nullptr,0)>0;
     if(enabled) {
         if(auto log=fopen("DimoboxVR.log","w")) fclose(log);
         vrLog("ReShade callback registered");

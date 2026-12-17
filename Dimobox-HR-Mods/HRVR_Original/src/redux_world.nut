@@ -5,6 +5,26 @@ xr.reduxMaps <- { [1]="dlc0_pad_surv", [2]="dlc0_hall_surv",
 xr.reduxQuick <- ["barrel_pressure", "barrel_battery_01_big", "air_grille_01_b",
                   "dlc_gorilla_melee_1", "dlc_bird_saw_1"];
 xr.reduxCars <- ["hover_taxi_01_a","hover_police_01_a","hover_sportling_01_a"];
+// Successful creation is not sufficient for an agent. Campaign AI can
+// fault on the next update when its zone / guard point doesn't exist
+// (e.g. gorilla_grenadier_jet_1 requires actionpoint_guard_000).
+// Use names, not catalog positions. Only enable independently tested
+// variants here. Model previews are separate and run no campaign AI.
+xr.reduxArenaNPCs <- {};
+foreach (key in [
+    "dlc_bird_bomb_1","dlc_bird_bomb_2","dlc_bird_saw_1","dlc_bird_saw_2",
+    "dlc_gorilla_grenadier","dlc_gorilla_melee_1","dlc_gorilla_melee_2","dlc_gorilla_slim_1",
+    "dlc_trooper_heavy","dlc_trooper_melee","dlc_trooper_ranged_1","dlc_trooper_shotgun",
+    "dlc1_bird_bomb_1","dlc1_bird_bomb_2","dlc1_bird_heli","dlc1_bird_saw",
+    "dlc1_cyborg_heavy","dlc1_cyborg_light","dlc1_cyborg_melee","dlc1_cyborg_shotgun",
+    "dlc1_gorilla_armoured","cyborg_heavy_1","cyborg_heavy_2","cyborg_light_1",
+    "cyborg_light_2","cyborg_melee_1","cyborg_shotgun_1","cyborg_shotgun_2",
+    "gorilla_melee_1","gorilla_melee_2","gorilla_slim_1","gorilla_grenadier",
+    "bird_1","bird_bomb","bird_bomb_1","bird_bomb_2","bird_bomb_3","bird_bomb_4",
+    "bird_bomb_jet","bird_saw","bird_saw_1","bird_saw_2","bird_saw_3",
+    "bird_saw_jet_2","bird_saw_jet_3","bulli","cleaning_robot","concrete_mixer",
+    "civilian","civilian_chick","civilian_cleaner","civilian_fatty","civilian_kazaam"
+]) xr.reduxArenaNPCs[key] <- true;
 xr.redux <- { map=0, id=0, result=0, pending=0, requested=0.0, epoch=-1,
               objects=[], serial=0, held=null, vehicle=null, warned=false, error="" };
 if ("dimoboxXR" in ::getroottable() && "redux" in ::dimoboxXR) {
@@ -167,10 +187,69 @@ xr.reduxTemplate <- function(name)
     return t;
 };
 
+// Retail scripts include objects for which no data was shipped (e.g.
+// chest01). InitializePhysicSystem / CreateSkeleton can fault in native
+// code before Squirrel gets an object to check. Query the game's virtual
+// filesystem, including packed resources, before invoking either loader.
+xr.reduxHasAsset <- function(path,ext,cache)
+{
+    if (typeof path=="array") {
+        // QEntityLoader randomly chooses one of these at creation time.
+        if (!path.len()) return false;
+        foreach (variant in path)
+            if (!reduxHasAsset(variant,ext,cache)) return false;
+        return true;
+    }
+    if (typeof path!="string" || path=="") return false;
+    local file=path.tolower()+ext;
+    if (cache && file in cache) return cache[file];
+    local ok=::QFileSystem.Exist(file);
+    if (cache) cache[file] <- ok;
+    return ok;
+};
+
+xr.reduxSpawnError <- function(t,name,cache=null)
+{
+    if (t.Type==EObjectType.TYPE_AGENT) {
+        if (!(name in reduxArenaNPCs)) return "unverified arena AI";
+        // The imported arenas replace Pad's authored patrol points and
+        // flyer zones. Keep the independent gorilla_grenadier available.
+        if (redux.map>=15 && (name=="dlc_gorilla_grenadier" || name=="bird_1"))
+            return "requires arena markers";
+    }
+    if ("Model" in t && t.Model && t.Model!="") {
+        // Agents and item previews load a separate entity template.
+        t=::q_Templates.CreateFlattenTemplate(t.Model);
+        if (!t || !("Type" in t) || t.Type!=EObjectType.TYPE_ENTITY)
+            return "invalid model";
+    }
+    if ("Physic" in t && t.Physic && t.Physic!="" && !reduxHasAsset(t.Physic,".hkt",cache))
+        return "missing physics";
+    if ("Mesh" in t && typeof t.Mesh=="table") t=t.Mesh;
+    if ("Mesh" in t && t.Mesh && t.Mesh!="") {
+        local skinned="EntityType" in t && t.EntityType==::QEntityLoader.ENTITY_TYPE_SKINNED_MESH;
+        if (!reduxHasAsset(t.Mesh,skinned ? ".rhsm" : ".rhm",cache))
+            return "missing mesh";
+        if (!skinned && "MeshPhysic" in t && t.MeshPhysic &&
+            (!("Physic" in t) || !t.Physic || t.Physic=="") &&
+            !reduxHasAsset(t.Mesh,".mopp",cache))
+            return "missing collision mesh";
+    }
+    if ("SkinnedMesh" in t && t.SkinnedMesh && t.SkinnedMesh!="" &&
+        !reduxHasAsset(t.SkinnedMesh,".rhsm",cache)) return "missing skinned mesh";
+    foreach (key in ["Ragdoll","Skeleton"])
+        if (key in t && typeof t[key]=="string" && t[key]!="" &&
+            !reduxHasAsset(t[key],".hkt",cache)) return "missing "+key;
+    return null;
+};
+
 xr.reduxSpawn <- function(world,view,name)
 {
     local t=reduxTemplate(name);
     if (!t) return false;
+    // Also cover direct commands, quick spawns and stale menu indexes.
+    local error=reduxSpawnError(t,name);
+    if (error) return reduxRefuse(error+" "+name);
     local tm=::q_Templates, kind=t.Type, npc=kind==EObjectType.TYPE_AGENT;
     local p=reduxPlace(view,t,npc);
     if (!p) {

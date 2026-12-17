@@ -27,7 +27,7 @@ xr.decode <- function(text)
     if (typeof text != "string" || text.len() > 640) return null;
     local v = ::split(text, " \t\r\n");
     if ((v.len() != 8 && v.len() != 36 && v.len() != 39 && v.len() != 42 &&
-         v.len() != 43 && v.len() != 44 && v.len() != 47 && v.len() != 49) || v[0].len() > 10 ||
+         v.len() != 43 && v.len() != 44 && v.len() != 47 && v.len() != 49 && v.len() != 51) || v[0].len() > 10 ||
         (v[1] != "0" && v[1] != "1") || (v[4] != "0" && v[4] != "1")) return null;
     foreach (i, token in v)
     {
@@ -112,12 +112,18 @@ xr.decode <- function(text)
             result.hl2Buttons = v[45].tointeger();
             result.flat = v[46] == "1";
             if (result.hl2 >= hl2Profiles.len() || result.hl2Buttons > 7) return null;
-            if (v.len() == 49) {
+            if (v.len() >= 49) {
                 result.reduxId = v[47].tointeger();
                 result.reduxAction = v[48].tointeger();
                 if (v[47].len()>9 || v[48].len()>4 || result.reduxAction>8199 ||
                     (result.reduxAction>21 && result.reduxAction<100) ||
                     (!result.reduxId && result.reduxAction)) return null;
+                if (v.len()==51) {
+                    if (v[49].len()!=3 || v[50].len()>3) return null;
+                    result.eyeCm <- v[49].tointeger();
+                    result.reticle <- v[50].tointeger();
+                    if (result.eyeCm<140 || result.eyeCm>205 || result.reticle>100) return null;
+                }
             }
         }
     }
@@ -196,28 +202,61 @@ xr.apply <- function(world, pc, data)
 // Check the full path from the neutral point and disallow clipping through walls.
 xr.leanCamera <- function(world,data)
 {
-    if (!drift && (!data || !("lean" in data) || data.lean.LengthSq() < 0.000004)) return;
+    // The standing attachment is 169 cm. Change only the VR offset, in
+    // world Z, so Redux keeps ownership of steps, bob, crouch and jumping.
+    local active=data && !data.flat && "lean" in data;
+    local lift=active && "eyeCm" in data ? (data.eyeCm-169)*0.01 : 0.0;
+    if (!drift && (!active || (lift==0 && data.lean.LengthSq()<0.000004))) return;
     local camera = ::CEntity.GetCamera(), parentId = ::CEntity.GetParentEntityId(camera);
     if (drift && (parentId != drift.parentId || camera.GetId() != drift.id)) drift = null;
     if (!drift && !data) return;
     local pos = ::Vector(camera.GetPosition());
-    if (drift && pos.DistanceSq(drift.last) > 0.000004) { drift = null; return; }
+    if (drift && pos.DistanceSq(drift.last) > 0.000004) drift = null;
+    if (!drift && !active) return;
     local basePos = drift ? drift.basePos : pos;
     local target = basePos;
-    if (data && "lean" in data && data.lean.LengthSq() > 0.000004)
+    if (active)
     {
         local rot = ::Quaternion(camera.GetWorldOrientation()).UnitInversed() * ::Quaternion(camera.GetOrientation());
         local view = ::Quaternion(world.qm_CachedCameraOrientation);
         local from = ::Vector(camera.GetWorldPosition()) - rot.UnitInversed().MulByVector(pos-basePos);
         local delta = view.MulByVector(data.lean);
-        local to = from + delta * (1.0 + 0.06/delta.Length());
-        local hit = ::QPhysic.Trace(from.X,from.Y,from.Z,to.X,to.Y,to.Z,
-                    EPhysicsLayer.EPL_LevelStatic | EPhysicsLayer.EPL_LevelStaticObstacles,false);
-        if (!hit.Hit) target = basePos + rot.MulByVector(delta);
+        delta.Z+=lift;
+        if (delta.LengthSq()>0.000004) {
+            local to = from + delta * (1.0 + 0.06/delta.Length());
+            local hit = ::QPhysic.Trace(from.X,from.Y,from.Z,to.X,to.Y,to.Z,
+                        EPhysicsLayer.EPL_LevelStatic | EPhysicsLayer.EPL_LevelStaticObstacles,false);
+            if (!hit.Hit) target = basePos + rot.MulByVector(delta);
+            else if (lift!=0) {
+                // A lateral obstruction must not drop the camera to stock height.
+                local z=from.Z+lift+(lift>0 ? 0.06 : -0.06);
+                hit=::QPhysic.Trace(from.X,from.Y,from.Z,from.X,from.Y,z,
+                        EPhysicsLayer.EPL_LevelStatic | EPhysicsLayer.EPL_LevelStaticObstacles,false);
+                if (!hit.Hit) target=basePos+rot.MulByVector(::Vector(0,0,lift));
+            }
+        }
     }
     camera.SetPosition(target.X,target.Y,target.Z);
     drift = target.DistanceSq(basePos) < 0.000001 ? null :
             {id=camera.GetId(),parentId=parentId,basePos=basePos,last=target};
+};
+
+// Redux writes a new absolute scale on every weapon HUD update. Override
+// just the center weapon graphic afterwards, leaving use prompts alone.
+xr.scaleReticle <- function(user)
+{
+    local data=sample;
+    if (!data || !data.enabled || data.flat || !("reticle" in data) || data.reticle==100 ||
+        user.qm_CrosshairActive!="" || user.qm_AnimatixCrosshair==null) return;
+    local root=user.FindCrosshairItem("Root");
+    if (root) root.SetScale((2.0-::QAreaLoader.GetFOVmult())*data.reticle*0.01);
+};
+
+// Register this single callback only on live VR frames. User.Update
+// otherwise overwrites the scale between the global event and rendering.
+xr.reticleAfterPhysics <- function()
+{
+    try { ::dimoboxXR.scaleReticle(::q_World.GetUser()); } catch (ignored) {}
 };
 
 xr.release <- function(world)
@@ -321,6 +360,8 @@ xr.tick <- function()
                 terminalWarned = true;
             }
             if (live) {
+                if ("reticle" in sample && sample.reticle!=100 && "RegisterPostPhysicsEvent" in world)
+                    world.RegisterPostPhysicsEvent(reticleAfterPhysics);
                 try { if (!redux.vehicle) leanCamera(world,sample); } catch (e) { poseError = true; }
                 if (redux.vehicle) {
                     sample.aim = null;

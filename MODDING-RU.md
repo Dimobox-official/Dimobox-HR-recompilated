@@ -4,7 +4,7 @@
 
 | Что у тебя установлено | Как сделать мод | Перейти к промпту |
 | --- | --- | --- |
-| Dimobox HR Mods 0.6.2 для Windows и VR | Скрипт Squirrel 2 в папке `DimoboxMods` | [Новое оружие](#pc-vr) |
+| Dimobox HR Mods 0.6.3 для Windows и VR | Скрипт Squirrel 2 в папке `DimoboxMods` | [Новое оружие](#pc-vr) |
 | Recompilated 1.3.12 для Android | ZIP с `mod.ini` и папкой `data` | [Пакет для лаунчера](#android-recomp) |
 | Dimobox Engine Beta 42 для Android и ПК | Правка исходников и пересборка | [Правила песочницы](#engine) |
 
@@ -21,7 +21,7 @@
 Оба режима тратят один игровой патрон EP1. Магазин на 8, интервал 0,30 с,
 перезарядка 1,5 с. Используй модель пистолета. Клавиша NumPad 1, сектор VR TWIN.
 
-Сделай один законченный скрипт Squirrel 2 для кампании Redux с Dimobox HR Mods 0.6.2.
+Сделай один законченный скрипт Squirrel 2 для кампании Redux с Dimobox HR Mods 0.6.3.
 Исходники лежат в Dimobox-HR-Mods/HRVR_Original. Сначала прочитай
 examples/TripleShot.nut, src/hl2_game.nut, src/weapon_catalog.hpp, src/Mods.ini
 и раздел про моды в MODS-RU.md. Если нужного файла нет, скажи, какой приложить.
@@ -46,7 +46,7 @@ examples/TripleShot.nut, src/hl2_game.nut, src/weapon_catalog.hpp, src/Mods.ini
 
 ### Попробовать готовый результат
 
-1. Скачай [общий ZIP для ПК и VR](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/original-mods-v0.6.2) и распакуй его рядом с `hr.x64.exe` установленной Steam-версии. Для модели пистолета нужны совместимые локальные ресурсы Half-Life 2 или Garry’s Mod.
+1. Скачай [общий ZIP для ПК и VR](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/original-mods-v0.6.3) и распакуй его рядом с `hr.x64.exe` установленной Steam-версии. Для модели пистолета нужны совместимые локальные ресурсы Half-Life 2 или Garry’s Mod.
 2. Открой [TwinShot.nut](examples/TwinShot.nut), нажми **Download raw file** и положи файл в `DimoboxMods` рядом с `TripleShot.nut`. Проверь, что Windows не добавила расширение `.txt`.
 3. Оставь Steam запущенным. Для ПК открой `Dimobox-HR-Mods.exe`. Для VR включи OpenXR через SteamVR или Quest Link и запусти `Start-HR-Mods-VR.bat`.
 4. В главном меню открой **Моды** через F3 или X на Quest Touch. Включи набор Half-Life 2 и во вкладке **Скрипты** включи **TwinShot**. Полностью закрой игру и запусти снова. ПК и VR запоминают настройки отдельно.

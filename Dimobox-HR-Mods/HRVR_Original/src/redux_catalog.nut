@@ -57,18 +57,24 @@ xr.catalogRefresh <- function(world,now)
             }
         }
     }
-    local index={}, keys=[],savedError=redux.error;
+    local index={}, keys=[],assets={},savedError=redux.error;
     foreach (files in [::q_Templates.qm_mapFiles,::q_Templates.qm_mapLevelFiles])
         foreach (key,path in files) {
             if (key in index || typeof path!="string" || keys.len()>=8100) continue;
             local group=catalogGroup(key,path);
             if (!group) continue;
+            local t;
             try {
-                local t=reduxTemplate(key);
+                t=reduxTemplate(key);
                 if (!t) continue;
                 if (t.Type==EObjectType.TYPE_AGENT) group="Enemies";
                 else if (group=="Enemies") group="Other";
             } catch (ignored) { continue; }
+            // Keep the slot even when a resource is absent. Removing a
+            // row would silently retarget all following action numbers.
+            try {
+                if (reduxSpawnError(t,key,assets)) group="Unavailable";
+            } catch (ignored) { group="Unavailable"; }
             index[key] <- group;
             keys.push(key);
         }

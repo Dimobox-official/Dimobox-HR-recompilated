@@ -386,7 +386,7 @@ struct Painter {
             }
         }
         if(enabled && redux) {
-            const wchar_t* hint=vr?(en?L"Redux arenas     Hold X   Spawn menu":L"Арены Redux     Зажми X   Меню спавна"):
+            const wchar_t* hint=vr?(en?L"Redux arenas     L3 or hold X   Spawn menu":L"Арены Redux     L3 или зажми X   Меню спавна"):
                 (en?L"Redux arenas     F4   Spawn menu":L"Арены Redux     F4   Меню спавна");
             text(hint,800,614,22,orange,.5f,827);
         } else if(enabled) {
@@ -539,7 +539,7 @@ struct SpawnBrowser {
         matches.clear();
         for(int i=0;i<int(entries.size());++i) {
             const auto& e=entries[i];
-            if((group==0||group==e.section) && e.search.find(query)!=std::string::npos) matches.push_back(i);
+            if(e.section>=0 && (group==0||group==e.section) && e.search.find(query)!=std::string::npos) matches.push_back(i);
         }
         page=focus=0;
     }
@@ -547,8 +547,12 @@ struct SpawnBrowser {
         if(!sections.empty() && source==o.catalog.data() && entries.size()==o.catalog.size())return;
         source=o.catalog.data();
         entries.clear();
-        sections={{"",int(o.catalog.size())},{"",numTools},{"",5}};
+        sections={{"",0},{"",numTools},{"",5}};
         for(auto& pair:o.catalog) {
+            // Preserve the wire index for every subsequent entry, including
+            // after a search. Never expose a rejected slot as a menu item.
+            if(pair.first=="Unavailable") {entries.push_back({-1,{},{}});continue;}
+            ++sections[0].count;
             int g=3;
             while(g<int(sections.size()) && sections[g].key!=pair.first)++g;
             if(g==maxSections) {g=maxSections-1;sections[g].key="Other";}
@@ -556,7 +560,7 @@ struct SpawnBrowser {
             ++sections[g].count;
             entries.push_back({g,cleaned(pair.second),wide(pair.second)});
         }
-        group=entries.empty()?1:0;query.clear();filter();
+        group=sections[0].count?0:1;query.clear();filter();
     }
     void changeGroup(int nextGroup) {
         group=nextGroup;
@@ -636,7 +640,7 @@ struct SpawnBrowser {
         return false;
     }
     void toast(Painter& p,bool en,bool vr,bool pad) const {
-        const wchar_t* prompt=vr?(en?L"Hold X   Spawn menu":L"Зажми X   Меню спавна"):
+        const wchar_t* prompt=vr?(en?L"Press left stick   Spawn menu":L"Нажми левый стик   Меню спавна"):
             pad?(en?L"Y   Spawn menu":L"Y   Меню спавна"):(en?L"F4   Spawn menu":L"F4   Меню спавна");
         auto text=result==1?(en?L"Done":L"Готово"):result==2?(en?L"Command failed":L"Не удалось выполнить"):prompt;
         auto c=result==2?orange:blue;
@@ -718,7 +722,7 @@ struct SpawnBrowser {
             detail=label(e.section,en)+L"   /   "+e.title;
         } else detail=en?L"Redux sandbox    /    Experimental":L"Песочница Redux    /    Экспериментально";
         p.text(detail.c_str(),247,749,20,white,0,1106);
-        const wchar_t* keys=vr?(en?L"Left stick   Select / page     A   Confirm     B   Back":L"Левый стик   Выбор / страницы     A   Выбрать     B   Назад"):
+        const wchar_t* keys=vr?(en?L"Right trigger / A   Select     Left stick   Browse     B   Back     L3   Close":L"Правый курок / A   Выбрать     Левый стик   Листать     B   Назад     L3   Закрыть"):
              pad?(en?L"D-pad   Select / page     X   Confirm     Y   Back":L"Крестовина   Выбор / страницы     X   Выбрать     Y   Назад"):
              (en?L"Tab   Category     PgUp / PgDn   Page     Enter   Confirm     F4   Close":L"Tab   Раздел     PgUp / PgDn   Страница     Enter   Выбрать     F4   Закрыть");
         p.text(keys,247,787,18,soft,0,1106);
@@ -792,7 +796,7 @@ struct ModMenu::State {
         }
         else if(opened) p.panel(o,selected,vr,pad,scripts,page,maps,redux);
         else for(int i=0;i<2;++i) p.launch(entry==i,o.english,vr,i!=0);
-        if((!vr||inArena) && !pad && (opened||entry>=0) && x>=0 && y>=0) p.pointer(x,y);
+        if(!vr && !pad && (opened||entry>=0) && x>=0 && y>=0) p.pointer(x,y);
         commands->Unmap(vertices.Get(),0);
         D3D11_VIEWPORT viewport{0,0,float(desc.Width),float(desc.Height),0,1};
         commands->OMSetRenderTargets(1,view.GetAddressOf(),nullptr);
@@ -941,7 +945,7 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
                     if(vk && vk<256 && runtime->is_key_pressed(vk)) textKey=vk;
                 }
             }
-            if(!pointed && (!arena||s.opened||s.mouse.draining)) {
+            if(!vr && !pointed && (!arena||s.opened||s.mouse.draining)) {
                 // block_input_next_frame freezes the game's GetCursorPos and
                 // suppresses its attempts to recenter. Read the overlay instead.
                 uint32_t px=0,py=0;

@@ -33,8 +33,8 @@ class Controls {
     ULONGLONG lastTime=0, lastRead=0, lastAck=0;
     float lastPitch=0, remainderX=0,remainderY=0;
     void setKey(unsigned code,bool on);
-    ULONGLONG sandboxSent=0,sandboxShortcut=0,sandboxTap=0;
-    bool sandboxLatch=false;
+    ULONGLONG sandboxSent=0;
+    tracking::ArenaInput arenaInput{};
     void sandboxCommand(int command);
     void sampleAck(ULONGLONG now,Actions& actions);
     void publish(bool enable,float pitch,bool aiming,tracking::Vec ray);
