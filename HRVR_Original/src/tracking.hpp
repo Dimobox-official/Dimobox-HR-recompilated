@@ -30,7 +30,11 @@ inline Vec relativePosition(const VrPose& from,const VrPose& to) {
     return rotate(from,{to.p[0]-from.p[0],to.p[1]-from.p[1],to.p[2]-from.p[2]},true);
 }
 constexpr float menuDistance=1.6f;
-inline float menuHalfWidth(float aspect) { return std::min(.80f,.72f*aspect); }
+inline float menuHalfWidth(float aspect,bool spawn=false) {
+    // The spawn panel occupies a centered 16:9 canvas; the rest of the
+    // ultrawide desktop is an empty margin. Keep the buttons the same size.
+    return spawn ? .59f*std::max(aspect,16.f/9.f) : std::min(.80f,.72f*aspect);
+}
 
 // For each eye the shader transforms (tanX,tanY,1) into a ray in the
 // menu's reference frame. The fourth components hold the eye offset as
@@ -75,9 +79,9 @@ inline void marker(const VrPose& eye,const VrHand& hand,float out[4]) {
     out[2]=std::clamp(.015f/-pos.z,.010f,.050f);
     out[3]=std::clamp(std::max(hand.squeeze,hand.trigger),0.f,1.f);
 }
-inline bool project(Vec ray, float aspect,float vfov,bool menu,float &x,float &y) {
+inline bool project(Vec ray, float aspect,float vfov,bool menu,float &x,float &y,bool spawn=false) {
     if(ray.z>=-.001f || aspect<=0) return false;
-    const float hx=menu?menuHalfWidth(aspect):aspect*std::tan(vfov/(2*deg));
+    const float hx=menu?menuHalfWidth(aspect,spawn):aspect*std::tan(vfov/(2*deg));
     float u=.5f-.5f*ray.x/(hx*ray.z),v=.5f+.5f*ray.y*aspect/(hx*ray.z);
     if(!(u>=0&&u<=1&&v>=0&&v<=1)) return false;
     x=u;y=v;
@@ -112,4 +116,39 @@ struct Turn {
     }
 };
 inline bool button(float value,bool held) { return value>(held?.35f:.60f); }
+
+// L3 toggles once per press. Preserve short X for use/reload even though
+// holding the same button can open the browser. Consume X until release.
+struct ArenaInput {
+    unsigned long long since=0,tapUntil=0;
+    bool stick=false,x=false,latched=false,wasPanel=false;
+    bool blockClick=false,blockAccept=false,blockBack=false,blockMove=false;
+    bool toggle=false,use=false;
+    void update(bool arena,bool open,const VrHand& l,const VrHand& r,unsigned long long now) {
+        toggle=arena && l.click && !stick;
+        stick=l.click;
+        if(!arena) {
+            since=tapUntil=0;
+            latched=wasPanel=blockClick=blockAccept=blockBack=blockMove=false;
+            x=use=l.b1;
+            return;
+        }
+        if(l.b1 && !x) {since=now;latched=false;}
+        if(l.b1 && since && !latched && (open || now-since>=400)) toggle=true;
+        if(toggle || open) {latched=true;tapUntil=0;}
+        if(!l.b1) {
+            if(since && !latched) tapUntil=now+95;
+            since=0;latched=false;
+        }
+        x=l.b1;
+        use=now<tapUntil;
+        const bool panel=open || toggle;
+        if(panel!=wasPanel) blockClick=blockAccept=blockBack=blockMove=true;
+        wasPanel=panel;
+        blockClick=blockClick && r.trigger>.35f;
+        blockAccept=blockAccept && r.b1;
+        blockBack=blockBack && (r.b2 || l.menu || r.menu);
+        blockMove=blockMove && l.sx*l.sx+l.sy*l.sy>.09f;
+    }
+};
 } // namespace tracking

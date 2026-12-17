@@ -63,6 +63,15 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int) {
     if(flat) fprintf(cfg,"d_auto_start_menu 1\n");
     else fprintf(cfg,"d_auto_start_menu 1\nr_fov %.3f\ns_camera_shake 0\n"
                 "pp_radial_blur_enable 0\npp_screen_blur_enable 0\n",degrees);
+    bool restartVideo=false;
+    if(!flat && !preview) {
+        int scale=int(GetPrivateProfileIntW(L"VR",L"RenderPercent",125,L".\\DimoboxVR.ini"));
+        if(scale>0) {
+            // Redux allocates scene targets before it reads the autoexec.
+            fprintf(cfg,"r_resolution_scale %d\nvid_restart\n",std::clamp(scale,80,160));
+            restartVideo=true;
+        }
+    }
     if(!preview || hands) fprintf(cfg,"bind +f8 \"sqrun dimobox_xr\"\nsqrun dimobox_xr\n");
     if(mod && !preview) {
         if(auto list=fopen("dimobox_weapons.txt","w")) fclose(list); else { fclose(cfg);return 3; }
@@ -73,6 +82,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int) {
     }
     if(fclose(cfg)!=0) return 3;
     SetEnvironmentVariableW(L"DIMOBOX_MOD_FLAT",flat?L"1":nullptr);
+    SetEnvironmentVariableW(L"DIMOBOX_VR_RESTART",restartVideo?L"1":nullptr);
     SetEnvironmentVariableW(L"DIMOBOX_HRVR",flat?L"mods":hands?L"hands":preview?L"preview":L"openxr");
     wchar_t command[]=L"hr.x64.exe -autoexec:dimobox_xr.cfg";
     PROCESS_INFORMATION process{};

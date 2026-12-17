@@ -1,5 +1,6 @@
 // Isolated D3D11 test. No keyboard events, script execution or writes to user settings.
 #include "mod_menu.hpp"
+#include "tracking.hpp"
 #include <wrl/client.h>
 #include <algorithm>
 #include <cassert>
@@ -192,6 +193,32 @@ int main(int argc,char** argv) {
     // Search for 987 on the Touch keyboard, retaining the original spawn ID.
     hit(1175,300);hit(1065,300);hit(951,300);hit(1295,580);
     hit(770,215);assert(opts.spawn==1087&&!ui.open());opts.spawn=0;
+    opts.reduxActive=false;frame(false);
+    opts.catalog={{"Unavailable","blocked"},{"Enemies","visible"},{"Unavailable","blocked2"},{"Props","lamp"}};
+    opts.reduxActive=true;frame(false);
+    // Touch L3 held through draw, head-anchored right ray at the first
+    // selectable tile. A trigger already pressed at entry must be released.
+    tracking::ArenaInput touch;
+    VrHand left{},right{};
+    VrPose head{};head.ok=true;
+    right.aim=head;
+    right.aim.p[0]=(770.f-W/2)*tracking::menuDistance*1.18f/H;
+    right.aim.p[1]=(H/2-215.f)*tracking::menuDistance*1.18f/H;
+    auto touchFrame=[&](unsigned t){
+        touch.update(true,ui.open(),left,right,t);
+        float u=-1,v=-1;
+        assert(tracking::project(tracking::pointerRay(head,right.aim,true,0),float(W)/H,95,true,u,v,true));
+        ui.navigate(false,false,false,false,touch.toggle);
+        ui.point(u,v,right.trigger>.6f && !touch.blockClick);
+        frame(false);
+    };
+    left.click=true;right.trigger=1;
+    touchFrame(100);touchFrame(115);assert(ui.open()&&!opts.spawn);
+    left.click=false;right.trigger=0;
+    touchFrame(130);right.trigger=1;touchFrame(145);
+    assert(opts.spawn==101&&!ui.open());opts.spawn=0;
+    right.trigger=0;touchFrame(160);
+    inGame(true);hit(1030,210);assert(opts.spawn==103&&!ui.open());opts.spawn=0;
     vr=false;
     inGame(true);hit(330,271);image(9);
     hit(770,215);assert(opts.spawn==8&&!ui.open());opts.spawn=0;

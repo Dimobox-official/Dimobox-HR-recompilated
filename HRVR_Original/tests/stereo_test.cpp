@@ -160,6 +160,21 @@ int main(int argc,char** argv) {
     check(stereo.capture(source.Get(), srv.Get()), "stereo capture");
     int left = draw(1), right = draw(-1);
     check(left < mono && right > mono && std::abs((right-left) - 20.352f) < 2, "calibrated stereo disparity");
+    for (int i=0;i<4;i++) {
+        check(stereo.capture(source.Get(),nullptr) && !stereo.hasDepth() && draw(1)==mono,
+              "drop stale disparity immediately");
+        check(stereo.capture(source.Get(),srv.Get()) && !stereo.hasDepth() && draw(1)==mono,
+              "alternating depth does not flash");
+    }
+    check(stereo.capture(source.Get(),srv.Get()) && !stereo.hasDepth(),"wait for stable depth");
+    int last=mono;
+    for (int i=0;i<4;i++) {
+        check(stereo.capture(source.Get(),srv.Get()) && stereo.hasDepth(),"restore fresh depth");
+        int next=draw(1);
+        check(next<last && next>=left,"increasing separation");
+        last=next;
+    }
+    check(last==left,"full separation restored");
     eye.menu = true;
     check(draw(1) == draw(-1) && pixel(5, H/2) == 0xff000000, "menu plane");
     eye.cursorX = 0.5f;
@@ -234,6 +249,34 @@ int main(int argc,char** argv) {
     check(std::abs(draw(0) - 192) <= 1, "asymmetric frustum");
     eye.roll = 1.57079633f;
     check(std::abs(draw(0) - 128) <= 1, "roll");
+    // Sample a central crop with 920 pixels per tangent unit, like the
+    // Quest runtime at 1840 vertical pixels per eye. No actual HMD required.
+    auto crop = [&](float pixel, float vfov) {
+        eye = {std::atan((-.5f*W-.5f)*pixel),std::atan((W*.5f-.5f)*pixel),
+               std::atan((H*.5f+.5f)*pixel),std::atan((.5f-H*.5f)*pixel),0,vfov,0,false};
+    };
+    for(unsigned i=0;i<W*H;i++)color[i]=(i%W<W/2)?0xff303030:0xffc0c0c0;
+    auto edgeSource=texture(DXGI_FORMAT_R8G8B8A8_UNORM,D3D11_BIND_RENDER_TARGET,color.data());
+    check(stereo.capture(edgeSource.Get(),nullptr),"magnified scene");
+    crop(.5f/H,90);
+    draw(0);
+    auto green=[&](int dx){return int((pixel(W/2+dx,H/2)>>8)&255);};
+    int dark=green(-1),bright=green(1);
+    check(green(-6)==48 && green(6)==192 && green(-3)>=47 && green(3)<=193,
+          "flat colors unchanged and edge bounded");
+    const int sharpness=int(GetPrivateProfileIntW(L"VR",L"Sharpness",40,L".\\DimoboxVR.ini"));
+    if(sharpness>=40) check(dark<109 && bright>170,"magnified details exceed bilinear contrast");
+    if(sharpness<=0) check(std::abs(dark-109)<3 && std::abs(bright-170)<3,"linear fallback");
+    const int percent=int(GetPrivateProfileIntW(L"VR",L"ReticlePercent",50,L".\\DimoboxVR.ini"));
+    for(float fov:{75.f,95.f,110.f}) {
+        crop(1.f/920,fov);
+        eye.cursorX=eye.cursorY=.5f;
+        draw(0);
+        check(green(0)<160,"hollow aim point");
+        if(percent==50) check(green(4)>240 && green(8)<200,"half-degree angular reticle");
+        if(percent<=0) check(green(4)<200 && green(8)<200,"disabled reticle");
+    }
+    std::printf("Depth recovery and angular reticle passed. Magnified edge %d..%d.\n",dark,bright);
     D3D11_VIEWPORT after{};
     UINT count = 1;
     ctx->RSGetViewports(&count, &after);

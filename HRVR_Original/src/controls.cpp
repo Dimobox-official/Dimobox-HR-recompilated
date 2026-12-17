@@ -270,6 +270,7 @@ void Controls::sampleAck(ULONGLONG now,Actions& actions) {
 void Controls::suspend() {
     release();
     mainScreen={};
+    arenaInput={};
     if(enabled) publish(false,0,false,{0,0,-1});
     first=true; active=false; lastTime=lastAck=0; script=playing=false;
     motion.suspend(); hasFeedback=ownedWheel=false;
@@ -291,7 +292,8 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         bool hit=state && !shortcuts[i]; shortcuts[i]=state;return hit;
     };
     auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
-    if(edge(0,down(VK_F9)||left.click)) {
+    // Reserve the left stick for the sandbox, even during map transitions.
+    if(edge(0,down(VK_F9)||(!modsEnabled && left.click))) {
         mode=(mode+1)%3;
         vrLog("View mode: %s",mode==0?"auto":mode==1?"game":"screen");
         actions.haptic(0,.35f,.04f);
@@ -308,23 +310,21 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
     out.menu=!game;
     auto head=angles(f.head);
     const int terminal=game && script && playing ? feedback.terminal : 0;
-    // A quick X is still use/reload. Hold X to open the sandbox.
     const bool sandbox=modsEnabled && game && options.reduxActive && !terminal;
-    if(!sandbox){sandboxShortcut=sandboxTap=0;sandboxLatch=false;}
-    if(sandbox && left.b1 && !sandboxShortcut) sandboxShortcut=now;
-    const bool shortcut=sandbox && left.b1 && (menu.open() || now-sandboxShortcut>=400);
-    if(shortcut)sandboxLatch=true;
-    if(!left.b1){
-        if(sandboxShortcut && !sandboxLatch && !menu.open())sandboxTap=now+95;
-        sandboxShortcut=0;sandboxLatch=false;
-    }
-    const bool use=sandbox?now<sandboxTap:left.b1;
-    if(sandbox && (menu.open() || shortcut)){
+    auto& input=arenaInput;
+    input.update(sandbox,menu.open(),left,right,now);
+    const bool use=input.use;
+    if(sandbox && (menu.open() || input.toggle)){
+        if(input.toggle)actions.haptic(0,.28f,.035f);
+        mainScreen.update(true,!menu.open(),f.head);
         rightTrigger=button(right.trigger,rightTrigger);
-        menu.navigate(left.sy>.6f,left.sy<-.6f,right.b1,right.b2||left.menu,shortcut,left.sx);
-        out.menu=true;out.roll=0;
-        bool onPanel=right.aim.ok && project(pointerRay(f.head,right.aim,true,0),aspect,settings.vfov,true,out.cursorX,out.cursorY);
-        menu.point(onPanel?out.cursorX:-1,onPanel?out.cursorY:-1,onPanel && rightTrigger);
+        menu.navigate(!input.blockMove && left.sy>.6f,!input.blockMove && left.sy<-.6f,
+                      !input.blockAccept && right.b1,!input.blockBack && (right.b2||left.menu),
+                      input.toggle,input.blockMove?0.f:left.sx);
+        out.menu=true;out.spawn=true;out.roll=0;
+        bool onPanel=right.aim.ok && mainScreen.anchor.ok &&
+            project(pointerRay(mainScreen.anchor,right.aim,true,0),aspect,settings.vfov,true,out.cursorX,out.cursorY,true);
+        menu.point(onPanel?out.cursorX:-1,onPanel?out.cursorY:-1,onPanel && rightTrigger && !input.blockClick);
         for(unsigned k=0;k<256;k++)if(keys[k] && k!=VK_F8)setKey(k,false);
         motion.triggerBlock=true;
         motion.hl2Buttons=0;
@@ -417,7 +417,7 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         }
     }
     if(!rightTrigger)keyLatch=false;
-    setKey(VK_ESCAPE,left.menu||right.menu||(!game && right.b2));
+    setKey(VK_ESCAPE,!input.blockBack && (left.menu||right.menu||(!game && right.b2)));
     if(!game) {
         if(pointer) pointAt(hwnd,out.cursorX,out.cursorY);
         setKey(VK_LBUTTON,pointer && rightTrigger && !keyLatch);
@@ -433,12 +433,12 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         float c=std::cos(a), s=std::sin(a);
         x=left.sx*c+left.sy*s; y=left.sy*c-left.sx*s;
     }
-    if(stickBusy && state.mainHand==0) x=y=0;
+    if(input.blockMove || (stickBusy && state.mainHand==0)) x=y=0;
     setKey('W',y>.32f); setKey('S',y<-.32f);
     setKey('A',x<-.32f); setKey('D',x>.32f);
     setKey(VK_SHIFT,!terminal && (y>.9f || (!live && left.squeeze>.6f)));
-    setKey(VK_SPACE,!terminal && !motion.terminal.blocked && right.b1);
-    setKey(VK_CONTROL,!terminal && !motion.terminal.blocked && right.b2);
+    setKey(VK_SPACE,!input.blockAccept && !terminal && !motion.terminal.blocked && right.b1);
+    setKey(VK_CONTROL,!input.blockBack && !terminal && !motion.terminal.blocked && right.b2);
     setKey('E',!terminal && !custom && use);setKey('Q',!terminal && !arsenalAvailable && left.b2);
     if(terminal || custom || customPage || driving()) {
         setKey(VK_LBUTTON,false);

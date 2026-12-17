@@ -208,6 +208,7 @@ struct TerminalInput {
 struct Motion {
     GloveInfo info{};
     int hl2=0,hl2Buttons=0,reduxId=0,reduxAction=0;
+    int eyeCm=185,reticle=50;
     bool flat=false;
     TerminalInput terminal;
     int lastNotice=0;
@@ -500,9 +501,10 @@ struct Motion {
             n+=k;
         }
         if(n<=0 || size_t(n)>=cap) return -1;
-        int k=std::snprintf(dst+n,cap-n," %.5f %.5f %.5f %u %d %d %d %u %u %d %d %d %d %d %d %d",lean.x,-lean.z,lean.y,
+        int k=std::snprintf(dst+n,cap-n," %.5f %.5f %.5f %u %d %d %d %u %u %d %d %d %d %d %d %d %d %d",lean.x,-lean.z,lean.y,
                             wheel.modeId,wheel.modeChoice,wheel.modeSlot,int(overlay),punches[0].id,punches[1].id,int(gunOverlay),
-                            enabled ? terminal.button : 0,enabled ? hl2 : 0,enabled ? hl2Buttons : 0,int(flat),reduxId,reduxAction);
+                            enabled ? terminal.button : 0,enabled ? hl2 : 0,enabled ? hl2Buttons : 0,int(flat),reduxId,reduxAction,
+                            flat?169:eyeCm,flat?100:reticle);
         return k>0 && size_t(n+k)<cap ? n+k : -1;
     }
 };

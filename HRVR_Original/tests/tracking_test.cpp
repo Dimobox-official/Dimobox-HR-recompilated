@@ -14,6 +14,12 @@ int main() {
     assert(near(x,.625f) && near(y,.5f));
     assert(project(pointerRay(f.head,aim,false,0),1.6f,95,false,x,y));
     assert(near(x,.5f) && near(y,.5f));
+    for (float aspect:{3440.f/1415.f,16.f/9.f,4.f/3.f}) {
+        // Same physical pointer ray must select the same tile at every aspect.
+        assert(project(pointerRay(f.head,aim,true,0),aspect,95,true,x,y,true));
+        float designWidth=std::max(1600.f,900.f*aspect);
+        assert(std::abs((x-.5f)*designWidth-90.f/.59f)<.001f && near(y,.5f));
+    }
     MenuPlane menu;
     menu.update(true,false,f.head);
     VrPose turned=f.head;
@@ -57,6 +63,37 @@ int main() {
     marker(f.eye[0],left,a);marker(f.eye[1],left,b);
     assert(near(a[0]-b[0],.128f)&&a[2]>0&&b[2]>0);
     left.grip.ok=false;marker(f.eye[0],left,a);assert(!a[2]);
+    ArenaInput sandbox;
+    VrHand l{},r{};
+    l.b1=true;
+    sandbox.update(true,false,l,r,50);assert(!sandbox.toggle && !sandbox.use);
+    l.b1=false;
+    sandbox.update(true,false,l,r,110);assert(!sandbox.toggle && sandbox.use);
+    l.b1=true;
+    sandbox.update(true,false,l,r,220);
+    sandbox.update(true,false,l,r,620);assert(sandbox.toggle && !sandbox.use);
+    sandbox.update(true,true,l,r,630);assert(!sandbox.toggle);
+    l.b1=false;
+    sandbox.update(true,true,l,r,710);assert(!sandbox.use);
+    l.click=true;
+    sandbox.update(true,true,l,r,730);assert(sandbox.toggle);
+    sandbox.update(true,false,l,r,740);assert(!sandbox.toggle);
+    l.click=false;
+    sandbox.update(true,false,l,r,750);
+    r.trigger=1;l.sy=1;l.click=true;
+    sandbox.update(true,false,l,r,760);
+    assert(sandbox.toggle && sandbox.blockClick && sandbox.blockMove);
+    sandbox.update(true,true,l,r,780);assert(!sandbox.toggle && sandbox.blockClick);
+    l.click=false;r.trigger=l.sy=0;
+    sandbox.update(true,true,l,r,790);assert(!sandbox.blockClick && !sandbox.blockMove);
+    r.b2=true;
+    sandbox.update(true,true,l,r,800);assert(!sandbox.blockBack);
+    sandbox.update(true,false,l,r,810);assert(sandbox.blockBack);
+    r.b2=false;
+    sandbox.update(true,false,l,r,820);assert(!sandbox.blockBack);
+    l.click=true;
+    sandbox.update(false,false,l,r,850);assert(!sandbox.toggle);
+    sandbox.update(true,false,l,r,900);assert(!sandbox.toggle);
     Turn turn;
     turn.reset(179);assert(near(turn.advance(-179,0,false,.01f,30),2));
     assert(near(turn.advance(-179,1,false,.01f,30),30));

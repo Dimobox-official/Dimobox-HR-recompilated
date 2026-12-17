@@ -214,7 +214,8 @@ int main() {
     assert(n>0 && n<640);
     std::istringstream read(data);std::string value;int fields=0;
     while(read>>value) ++fields;
-    assert(fields==49);
+    assert(fields==51 && value=="50");
+    assert(std::string(data).substr(n-7)==" 185 50");
     std::string base="52 1 4 2 0 3 62 81 140 0 3 0 0 0 1 480 0 0 0 375 0 0 0 0 0 0 0 0 -1 0 0 0 0 0";
     assert(feedback.read((base+" 16 851 1 1476 2").c_str()) && feedback.reduxMap==16 && feedback.reduxId==851 && feedback.reduxCount==1476 && feedback.vehicle==2);
     for(auto invalid:{" 16 851 1"," 17 1 1 1 0"," 2 -1 0 2 0"," 2 1 1 9000 0"," 1 1 1 9 2 x"," 1 1 1 9 3"})

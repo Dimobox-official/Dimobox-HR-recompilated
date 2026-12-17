@@ -13,6 +13,7 @@ struct EyeView {
     float cursorX = -1, cursorY = -1; // source UV, negative hides the pointer
     float hands[2][4]{}; // view-space tangent XY, angular radius, pressure
     tracking::MenuEye panel{};
+    bool spawn=false;
 };
 
 // Use from the D3D11 presentation thread. Capture once before drawing both eyes.

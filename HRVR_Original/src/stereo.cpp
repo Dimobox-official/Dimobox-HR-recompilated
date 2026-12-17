@@ -18,14 +18,16 @@ struct Params {
     float pointer[4];
     float hands[2][4];
     float panel[3][4];
+    float optics[4];   // tangent per pixel, reticle angular radius, reconstruction, reserved
 };
-static_assert(sizeof(Params) == 144, "HLSL constant layout");
+static_assert(sizeof(Params) == 160, "HLSL constant layout");
 
 constexpr char shader[] = R"hlsl(
 cbuffer Projection : register(b0) {
     float4 rays, lens, frame, pointer;
     float4 hands[2];
     float4 panel[3];
+    float4 optics;
 };
 Texture2D<float4> scene : register(t0);
 Texture2D<float> depth : register(t1);
@@ -125,6 +127,27 @@ float3 handMarkers(float2 dir,float3 rgb) {
     }
     return rgb;
 }
+
+// Reconstruct the magnified part of the PC frame in linear light. Merge
+// the central Catmull-Rom weights into hardware bilinear samples, omit
+// the four tiny corner products and renormalize so flat colors stay flat.
+float3 sceneColor(float2 src) {
+    [branch] if (optics.z <= 0) return scene.SampleLevel(filtered,src,0).rgb;
+    float2 f = frac(src*frame.xy - .5);
+    float2 a = .5 * optics.z * f * (1-f);
+    float2 uv = src + a * (2*f-1) / ((1+a)*frame.xy);
+    float2 lo = src - (f+1)/frame.xy, hi = src + (2-f)/frame.xy;
+    float3 c = scene.SampleLevel(filtered,uv,0).rgb;
+    float3 l = scene.SampleLevel(filtered,float2(lo.x,uv.y),0).rgb;
+    float3 r = scene.SampleLevel(filtered,float2(hi.x,uv.y),0).rgb;
+    float3 t = scene.SampleLevel(filtered,float2(uv.x,lo.y),0).rgb;
+    float3 b = scene.SampleLevel(filtered,float2(uv.x,hi.y),0).rgb;
+    float2 gain = a * (1+a.yx) / (1-a.x*a.y);
+    float3 detail = gain.x * (c-lerp(l,r,f.x)) + gain.y * (c-lerp(t,b,f.y));
+    // Keep silhouettes and bright HUD edges inside local color bounds.
+    return clamp(c + detail, min(c,min(min(l,r),min(t,b))), max(c,max(max(l,r),max(t,b))));
+}
+
 float4 ps(Vertex input) : SV_Target {
     float2 dir = rays.xz + input.uv * rays.yw;
     [branch] if(input.radio>0) {
@@ -152,18 +175,27 @@ float4 ps(Vertex input) : SV_Target {
     if (any(uv < 0) || any(uv > 1)) return float4(handMarkers(dir,0),1);
     float2 src = uv;
     [branch] if (frame.z != 0) src.x = eyeX(uv);
-    float3 rgb = scene.SampleLevel(filtered, src, 0).rgb;
+    float3 rgb = sceneColor(src);
     if (frame.w == 0) {
         float2 edge = min(min(uv, 1-uv), min(src, 1-src));
         rgb *= smoothstep(0, 0.025, min(edge.x, edge.y));
     }
-    if (pointer.x >= 0) {
+    if (pointer.x >= 0 && frame.w > 0) {
         float dist = length((uv - pointer.xy) * frame.xy) / frame.y;
-        float radius = frame.w > 0 ? 0.010 : 0.004;
-        float width = frame.w > 0 ? 0.002 : 0.001;
+        float radius = 0.010;
+        float width = 0.002;
         float ring = abs(dist - radius);
         rgb *= 0.15 + 0.85 * smoothstep(width, 2.5 * width, ring);
         rgb = lerp(rgb, float3(0.35, 1, 1), 1 - smoothstep(0.5 * width, 1.5 * width, ring));
+    } else if (pointer.x >= 0 && optics.y > 0) {
+        // Use the same angular reticle in both eyes, independent of the
+        // game resolution, aspect and FOV. Leave the aim point hollow.
+        float dist = length((uv - pointer.xy) / lens.xy);
+        float px = optics.x, radius = max(optics.y, 1.5*px);
+        float width = max(radius*.19, .5*px);
+        float ring = abs(dist - radius);
+        rgb *= .30 + .70 * smoothstep(width, width+px, ring);
+        rgb = lerp(rgb,float3(.35,1,1),1-smoothstep(width-.5*px,width+.5*px,ring));
     }
     return float4(handMarkers(dir,rgb), 1);
 }
@@ -253,6 +285,8 @@ struct Stereo::State {
     ComPtr<ID3D11SamplerState> linear, point;
     Snapshot color, depth;
     bool captured = false, stereo = false, radio = true;
+    float reticle = 0, sharpness = 0;
+    int depthRecovery = 0;
 
     bool copyDepth(ID3D11ShaderResourceView* source) {
         if (!source) return false;
@@ -271,6 +305,8 @@ struct Stereo::State {
         if (desc.SampleDesc.Count != 1 || desc.ArraySize != 1 || desc.Width < 2 || desc.Height < 2 ||
             std::abs(double(desc.Width) * color.height / (double(desc.Height) * color.width) - 1) > 0.05)
             return false;
+        if (depth.width!=desc.Width || depth.height!=desc.Height)
+            vrLog("Scene depth %ux%u, capture %ux%u",desc.Width,desc.Height,color.width,color.height);
         if (!depth.prepare(device.Get(), desc, storage, vd.Format)) return false;
         immediate->CopySubresourceRegion(depth.texture.Get(), 0, 0, 0, 0, texture.Get(), 0, nullptr);
         return true;
@@ -286,6 +322,12 @@ bool Stereo::init(ID3D11Device* device) {
     auto s = std::make_unique<State>();
     s->device = device;
     s->radio = GetPrivateProfileIntW(L"VR",L"RadioInset",1,L".\\DimoboxVR.ini")!=0;
+    auto percentage=[](const wchar_t* name,int fallback) {
+        int n=int(GetPrivateProfileIntW(L"VR",name,fallback,L".\\DimoboxVR.ini"));
+        return std::clamp(n,0,100)*.01f;
+    };
+    s->reticle = std::tan(percentage(L"ReticlePercent",50) * (3.14159265f/360));
+    s->sharpness = percentage(L"Sharpness",40);
     device->GetImmediateContext(&s->immediate);
     if (!ok(device->CreateDeferredContext(0, &s->commands), "deferred context")) return false;
     ComPtr<ID3DBlob> vs, ps;
@@ -320,7 +362,16 @@ bool Stereo::capture(ID3D11Texture2D* color, ID3D11ShaderResourceView* depth) {
     if (view == DXGI_FORMAT_UNKNOWN || src.ArraySize != 1 || src.SampleDesc.Count != 1 ||
         !s.color.prepare(s.device.Get(), src, view, view)) return false;
     s.immediate->CopySubresourceRegion(s.color.texture.Get(), 0, 0, 0, 0, color, 0, nullptr);
-    s.stereo = s.copyDepth(depth);
+    // ReShade can alternate real depth and placeholders every other frame
+    // during loading. Never sample stale depth. After a drop require three
+    // consecutive good captures and ramp separation back in over four frames.
+    if (s.copyDepth(depth)) {
+        if (s.depthRecovery > 0) --s.depthRecovery;
+        s.stereo = s.depthRecovery < 4;
+    } else {
+        if (s.stereo || s.depthRecovery) s.depthRecovery = 6;
+        s.stereo = false;
+    }
     s.captured = true;
     return true;
 }
@@ -338,19 +389,24 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
     float aspect = float(s.color.width) / s.color.height;
     float halfW, halfH, roll = 0, shift = 0;
     if (eye.menu) {
-        halfW = tracking::menuHalfWidth(aspect);
+        halfW = tracking::menuHalfWidth(aspect,eye.spawn);
         halfH = halfW / aspect;
     } else {
         if (!(eye.vfov > 0 && eye.vfov < 180) || !std::isfinite(eye.roll)) return false;
         halfH = std::tan(eye.vfov * (3.14159265f / 360));
         halfW = halfH * aspect;
         roll = eye.roll;
-        if (s.stereo && std::isfinite(eye.shift)) shift = 0.5f * eye.shift;
+        if (s.stereo && std::isfinite(eye.shift))
+            shift = 0.5f * eye.shift * (1.f - s.depthRecovery * .25f);
     }
+    float pixel = std::max((r-l)/out.Width, (u-d)/out.Height);
+    float sourcePixels = pixel * s.color.height / (2*halfH);
+    float detail = eye.menu ? 0.f : s.sharpness * std::clamp((1-sourcePixels)*8.f,0.f,1.f);
     bool pointer = eye.cursorX >= 0 && eye.cursorX <= 1 && eye.cursorY >= 0 && eye.cursorY <= 1;
     Params params{{l, r-l, u, d-u}, {0.5f/halfW, -0.5f/halfH, std::cos(roll), std::sin(roll)},
         {float(s.color.width),float(s.color.height),shift,eye.menu ? (eye.panel.active ? 2.f : 1.f) : 0.f},
-        {pointer ? eye.cursorX : -1.f, eye.cursorY, s.radio ? 1.f : 0.f, 0},{},{}};
+        {pointer ? eye.cursorX : -1.f, eye.cursorY, s.radio ? 1.f : 0.f, 0},{},{},
+        {pixel,s.reticle,detail,0}};
     std::memcpy(params.hands,eye.hands,sizeof params.hands);
     std::memcpy(params.panel,eye.panel.basis,sizeof params.panel);
     D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
