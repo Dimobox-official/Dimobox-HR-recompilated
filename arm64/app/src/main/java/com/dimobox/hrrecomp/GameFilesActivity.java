@@ -40,8 +40,7 @@ public final class GameFilesActivity extends Activity {
     private boolean verifying, resumed;
     private Button showRuntimeLog;
     private File executableDirectory;
-    private Button prepare;
-    private File prepareSource;
+    private int scanNumber;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -52,9 +51,10 @@ public final class GameFilesActivity extends Activity {
         activeDirectory = new AtomicFile(new File(getFilesDir(), "gamedir.txt"));
 
         TextView help = new TextView(this);
-        help.setText("Выбери папку своей игры с архивами pc_arch_*.bin. Для кампании нужны восемь архивов, DLC можно добавить позже. "
-                + "При импорте приложение копирует только игровые файлы. Подходящий hr.Win32.exe уже входит в APK.\n\n"
-                + "Для прямого чтения скопируй файлы через USB в " + GameFiles.defaultDirectory(sharedStorage));
+        help.setText("Скопируй hr.Win32.exe и восемь архивов pc_arch_*.bin из своей Steam-версии Hard Reset Redux "
+                + "1.1.3.0 в одну папку на устройстве. DLC необязательны. Выбери папку ниже. "
+                + "Ранее импортированные файлы повторно копировать не нужно.\n\n"
+                + "Для прямого чтения через USB можно скопировать файлы в " + GameFiles.defaultDirectory(sharedStorage));
         help.setTextIsSelectable(true);
 
         status = new TextView(this);
@@ -145,101 +145,16 @@ public final class GameFilesActivity extends Activity {
         showRuntimeLog.setText("Журнал загрузчика");
         showRuntimeLog.setOnClickListener(v -> showLog(runtimeLog(), "Журнал загрузчика"));
 
-        prepare = new Button(this);
-        prepare.setText("Подготовить файлы порта");
-        prepare.setOnClickListener(v -> prepareFiles());
+        Button prepare = new Button(this);
+        prepare.setText("Какие файлы нужны?");
+        prepare.setOnClickListener(v -> notice("Steam 1.1.3.0 · файлы в одной папке\n\nhr.Win32.exe\n"
+                + TextUtils.join("\n",GameFiles.missingCoreNames(java.util.Collections.emptySet()))
+                + "\n\nSHA-256 hr.Win32.exe\n" + GameFiles.SHA256
+                + "\n\nhr.x64.exe и версия GOG несовместимы с этой сборкой."));
 
         launcher = new Launcher(this,this::showCredits);
         launcher.build(status,play,checkGraphics,checkRuntime,checkInput,frameReport,gameLog,probeLog,showRuntimeLog,
                 new android.view.View[]{help,browse,locations,path,save,check,prepare});
-    }
-
-    private void prepareFiles() {
-        File source = prepareSource;
-        if (source == null || verifying) return;
-        long bytes = 0;
-        int count = 0;
-        File[] entries = source.listFiles();
-        if (entries != null) for (File file : entries) {
-            if (file.isFile() && GameFiles.importable(file.getName()) && !file.getName().equals("hr.Win32.exe")) {
-                bytes += file.length();
-                count++;
-            }
-        }
-        String size = android.text.format.Formatter.formatFileSize(this, bytes);
-        String space = android.text.format.Formatter.formatFileSize(this, getFilesDir().getUsableSpace());
-        new AlertDialog.Builder(this).setTitle("Подготовка файлов порта")
-            .setMessage("Версия: " + GameFiles.describeBuild(source) + ".\nАрхивы совместимы с портом, но EXE этой сборки "
-                    + "отличается от той, из которой собран порт. Будет использован встроенный EXE 1.1.3.0.\n\n"
-                    + "Архивов — " + count + "\nРазмер — " + size + "\nСвободно — " + space
-                    + "\n\nИсходные файлы останутся на месте.")
-            .setPositiveButton("Подготовить", (dialog, which) -> copyFromPath(source))
-            .setNegativeButton("Отмена", null).show();
-    }
-
-    private void copyFromPath(File source) {
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Копирование файлов")
-                .setMessage("Подготовка…").setCancelable(false).setNegativeButton("Отмена", null).show();
-        Thread worker = new Thread(() -> {
-            File destination = null;
-            boolean complete = false;
-            try {
-                destination = java.nio.file.Files.createTempDirectory(getFilesDir().toPath(), "hr-import-").toFile();
-                byte[] buffer = new byte[1024 * 1024];
-                long total = 0;
-                File[] entries = source.listFiles();
-                if (entries == null) throw new IOException("Папка недоступна: " + source);
-                for (File file : entries) {
-                    if (!file.isFile() || !GameFiles.importable(file.getName()) || file.getName().equals("hr.Win32.exe")) continue;
-                    final long shown = total;
-                    runOnUiThread(() -> {
-                        if (dialog.isShowing()) dialog.setMessage(file.getName() + "\n"
-                                + android.text.format.Formatter.formatFileSize(this, shown));
-                    });
-                    try (java.io.FileInputStream input = new java.io.FileInputStream(file);
-                         FileOutputStream output = new FileOutputStream(new File(destination, file.getName()))) {
-                        int n;
-                        while ((n = input.read(buffer)) != -1) {
-                            if (Thread.currentThread().isInterrupted()) throw new IOException("Копирование отменено.");
-                            output.write(buffer, 0, n);
-                            total += n;
-                        }
-                    }
-                }
-                runOnUiThread(() -> {
-                    if (dialog.isShowing()) dialog.setMessage("hr.Win32.exe (встроенный)");
-                });
-                GameTree.extractBundledExe(this, destination);
-                if (!new File(destination, ".ready").createNewFile()) throw new IOException("Не удалось сохранить импорт.");
-                complete = true;
-                final File dir = destination;
-                getSharedPreferences("hrrecomp", MODE_PRIVATE).edit().putString(DIRECTORY_KEY, dir.getPath()).apply();
-                runOnUiThread(() -> {
-                    if (!isDestroyed() && !isFinishing()) {
-                        dialog.dismiss();
-                        select(dir);
-                    }
-                });
-            } catch (IOException | RuntimeException error) {
-                if (!complete && destination != null) {
-                    File[] left = destination.listFiles();
-                    if (left != null) for (File file : left) file.delete();
-                    destination.delete();
-                }
-                runOnUiThread(() -> {
-                    if (!isDestroyed() && !isFinishing()) {
-                        dialog.dismiss();
-                        notice("Не удалось скопировать файлы. Разреши чтение общих папок или используй «Выбрать папку на устройстве».\n"
-                                + error.getLocalizedMessage());
-                    }
-                });
-            }
-        }, "HR prepare");
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
-            worker.interrupt();
-            v.setEnabled(false);
-        });
-        worker.start();
     }
 
     private Launcher launcher;
@@ -282,6 +197,8 @@ public final class GameFilesActivity extends Activity {
     }
 
     private void launch(File dir) {
+        final File saved = preferredDirectory();
+        ++scanNumber;
         verifying = true;
         play.setEnabled(false);
         play.setText("Проверяю версию EXE…");
@@ -289,6 +206,8 @@ public final class GameFilesActivity extends Activity {
             String result;
             try {
                 result=GameFiles.verifyExe(dir);
+                if (result == null && !GameFiles.missingCoreArchives(dir).isEmpty())
+                    result="Не удалось прочитать все архивы кампании. Выбери папку ещё раз.";
             } catch (IOException | SecurityException error) {
                 result="Не удалось прочитать hr.Win32.exe. Выбери папку заново или импортируй её.\n"+error.getMessage();
             }
@@ -315,8 +234,8 @@ public final class GameFilesActivity extends Activity {
                 if (isDestroyed() || isFinishing()) return;
                 verifying = false;
                 play.setText("Запустить игру");
-                checkFiles();
-                if (failure!=null || !dir.equals(gameDirectory)) {
+                if (failure!=null || !java.util.Objects.equals(saved,preferredDirectory())) {
+                    checkFiles();
                     String message=(failure!=null?failure:"Папка игры изменилась или архивы стали недоступны.")+"\n"+dir;
                     launcher.show(1);
                     status.setText(message);
@@ -324,6 +243,13 @@ public final class GameFilesActivity extends Activity {
                     return;
                 }
                 if (!resumed) return;
+                try {
+                    writeActiveDirectory(dir);
+                } catch (IOException error) {
+                    checkFiles();
+                    notice("Не удалось сохранить путь к игре. " + error.getLocalizedMessage());
+                    return;
+                }
                 android.content.SharedPreferences prefs=getSharedPreferences("renderer",0);
                 boolean intro=prefs.getBoolean("intro",true) && !prefs.getString("args","").contains("-nostartupmovies");
                 Intent intent = new Intent(this, DxvkCheckActivity.class);
@@ -418,10 +344,8 @@ public final class GameFilesActivity extends Activity {
 
     private void choosePath() {
         List<File> dirs = GameFiles.sharedDirectories(sharedStorage);
-        File[] imported = getFilesDir().listFiles(file -> file.isDirectory() && file.getName().startsWith("hr-import-")
-                && new File(file, ".ready").isFile());
         int common = dirs.size();
-        if (imported != null) java.util.Collections.addAll(dirs, imported);
+        dirs.addAll(GameFiles.completedImports(getFilesDir()));
         String[] names = new String[dirs.size()];
         for (int i=0; i<dirs.size(); i++) {
             File dir = dirs.get(i);
@@ -445,21 +369,24 @@ public final class GameFilesActivity extends Activity {
         new Thread(() -> {
             try {
                 GameTree tree = GameTree.open(this, uri, Environment.getExternalStorageDirectory());
+                if (tree.executable == null) {
+                    File previous = GameFiles.scan(preferredDirectory(), appDirectory, sharedStorage, getFilesDir()).executable;
+                    if (previous == null) throw new IOException(GameFiles.NEED_EXE);
+                    tree.previousExe = new File(previous, GameFiles.EXE);
+                }
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    if (tree.direct != null && GameFiles.exeSizeMatches(tree.direct)) {
+                    if (tree.direct != null) {
                         select(tree.direct);
                         return;
                     }
                     String size = android.text.format.Formatter.formatFileSize(this, tree.bytes);
                     String space = android.text.format.Formatter.formatFileSize(this, getFilesDir().getUsableSpace());
-                    String exeNote = tree.direct != null
-                            ? "EXE этой версии (" + GameFiles.describeBuild(tree.direct) + ") отличается от сборки порта. "
-                                + "Архивы совместимы — будет добавлен встроенный EXE порта.\n\n"
-                            : "Выбранные архивы будут скопированы "
-                                + "в хранилище приложения.\n\n";
+                    String exeNote = tree.previousExe != null
+                            ? "Будет использован проверенный hr.Win32.exe из предыдущей папки игры.\n\n"
+                            : "Сначала проверим SHA-256 hr.Win32.exe, затем скопируем архивы в хранилище приложения.\n\n";
                     new AlertDialog.Builder(this).setTitle("Импорт папки")
-                        .setMessage(exeNote + "Файлов — " + tree.files.size()
+                        .setMessage(exeNote + "Файлов — " + (tree.files.size()+1)
                                 + "\nРазмер — " + (tree.unknown ? "не менее " : "") + size
                                 + "\nСвободно — " + space + "\n\nИсходные файлы останутся на месте.")
                         .setPositiveButton("Импортировать", (dialog, which) -> importTree(tree))
@@ -467,7 +394,7 @@ public final class GameFilesActivity extends Activity {
                 });
             } catch (IOException | RuntimeException error) {
                 runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed()) notice("Папка недоступна. " + error.getLocalizedMessage());
+                    if (!isFinishing() && !isDestroyed()) notice("Не удалось выбрать папку. " + error.getLocalizedMessage());
                 });
             }
         }, "HR folder").start();
@@ -519,56 +446,53 @@ public final class GameFilesActivity extends Activity {
     }
 
     private void checkFiles() {
-        File preferred = preferredDirectory();
-        gameDirectory = GameFiles.findGame(preferred, appDirectory, sharedStorage);
-        prepareSource = null;
-        if (gameDirectory != null && !GameFiles.exeSizeMatches(gameDirectory)) {
-            prepareSource = gameDirectory;
-            gameDirectory = null;
-        }
-        play.setEnabled(gameDirectory != null && !verifying);
-        launcher.ready(gameDirectory != null);
-        prepare.setVisibility(prepareSource != null ? Button.VISIBLE : Button.GONE);
+        if (verifying) return;
+        final File preferred = preferredDirectory();
+        final int request = ++scanNumber;
+        gameDirectory = executableDirectory = null;
+        play.setEnabled(false);
+        play.setText("Проверяю файлы…");
+        launcher.ready(true);
+        checkRuntime.setEnabled(false);
+        status.setText("Проверяю архивы и SHA-256 hr.Win32.exe…");
         probeLog.setVisibility(probeLogFile().isFile() ? Button.VISIBLE : Button.GONE);
         gameLog.setVisibility(gameLogFile().isFile() ? Button.VISIBLE : Button.GONE);
-        File found = gameDirectory != null ? gameDirectory : GameFiles.find(preferred, appDirectory, sharedStorage);
-        if(gameDirectory==null && prepareSource==null && found!=null) {
-            prepareSource=found;
-            prepare.setVisibility(Button.VISIBLE);
-        }
-        executableDirectory = gameDirectory != null ? gameDirectory : GameFiles.findOriginalExecutable(preferred, appDirectory, sharedStorage);
-        checkRuntime.setEnabled(executableDirectory != null);
         showRuntimeLog.setVisibility(runtimeLog().isFile() ? Button.VISIBLE : Button.GONE);
-        try {
-            writeActiveDirectory(found);
-        } catch (IOException error) {
-            status.setText("Не удалось записать путь для запуска: " + error.getLocalizedMessage());
-            return;
-        }
-
-        String message = found == null ? "Игровые архивы не найдены." : "Архивы доступны:\n" + label(found);
-        if (executableDirectory != null)
-            message += "\n\nEXE доступен в " + label(executableDirectory) + " · " + GameFiles.describeBuild(executableDirectory);
-        File requested = preferred == null ? GameFiles.defaultDirectory(sharedStorage) : preferred;
-        if (found == null || (preferred != null && !preferred.equals(found))) {
-            List<String> missing = GameFiles.missingCoreArchives(requested);
-            if (!missing.isEmpty()) message += "\n\nНе удалось прочитать в " + label(requested) + ":\n" + TextUtils.join("\n", missing);
-        }
-        if (found != null) {
-            List<String> dlc = GameFiles.missingDlcArchives(found);
-            if (!dlc.isEmpty()) message += "\n\nDLC-архива нет (" + dlc.size() + " из 9) — дополнительные режимы могут быть недоступны.";
-        }
-        if (prepareSource != null)
-            message += "\n\nДля этих архивов нажми «Подготовить файлы порта». Будет создана копия со встроенным EXE.";
-        else if (gameDirectory == null) message += "\n\nВыбери папку своей игры в системном проводнике.";
-        status.setText(message);
+        new Thread(() -> {
+            GameFiles.Selection result = GameFiles.scan(preferred, appDirectory, sharedStorage, getFilesDir());
+            runOnUiThread(() -> {
+                if (request != scanNumber || isFinishing() || isDestroyed()) return;
+                gameDirectory = result.game;
+                executableDirectory = result.executable;
+                play.setText("Запустить игру");
+                play.setEnabled(gameDirectory != null);
+                launcher.ready(gameDirectory != null);
+                checkRuntime.setEnabled(executableDirectory != null);
+                String message;
+                if (gameDirectory != null) {
+                    message = "Готово · Steam 1.1.3.0 · SHA-256 проверен\n" + label(gameDirectory);
+                    if (preferred != null && !gameDirectory.equals(preferred))
+                        message += "\nВ выбранной папке нет полного совместимого комплекта. Используется другая проверенная копия.";
+                    List<String> dlc = GameFiles.missingDlcArchives(gameDirectory);
+                    if (!dlc.isEmpty()) message += "\nОтсутствуют архивы DLC (" + dlc.size() + " из 9). Кампания доступна.";
+                } else {
+                    File requested = preferred == null ? GameFiles.defaultDirectory(sharedStorage) : preferred;
+                    message = result.problem != null ? result.problem :
+                            (executableDirectory == null ? GameFiles.NEED_EXE : "Проверен hr.Win32.exe · Steam 1.1.3.0.");
+                    if (result.archives != null) {
+                        message += executableDirectory == null ? "\nАрхивы кампании найдены." :
+                                "\nВыбери папку с архивами через проводник, чтобы использовать проверенный EXE.";
+                    } else {
+                        message += "\nНет доступа к архивам в папке " + label(requested) + "\n"
+                                + TextUtils.join("\n", GameFiles.missingCoreArchives(requested));
+                    }
+                }
+                status.setText(message);
+            });
+        }, "HR data check").start();
     }
 
     private void writeActiveDirectory(File directory) throws IOException {
-        if (directory == null) {
-            activeDirectory.delete();
-            return;
-        }
         FileOutputStream output = activeDirectory.startWrite();
         try {
             output.write(directory.getAbsolutePath().getBytes(StandardCharsets.UTF_8));

@@ -5,7 +5,7 @@
 | Что у тебя установлено | Как сделать мод | Перейти к промпту |
 | --- | --- | --- |
 | Dimobox HR Mods 0.6.1 для Windows и VR | Скрипт Squirrel 2 в папке `DimoboxMods` | [Новое оружие](#pc-vr) |
-| Recompilated 1.3.11 для Android | ZIP с `mod.ini` и папкой `data` | [Пакет для лаунчера](#android-recomp) |
+| Recompilated 1.3.12 для Android | ZIP с `mod.ini` и папкой `data` | [Пакет для лаунчера](#android-recomp) |
 | Dimobox Engine Beta 42 для Android и ПК | Правка исходников и пересборка | [Правила песочницы](#engine) |
 
 Открой в редакторе [ветку main](https://github.com/Dimobox-official/Dimobox-HR-recompilated) или распакуй [все исходники](https://github.com/Dimobox-official/Dimobox-HR-recompilated/archive/refs/heads/main.zip). Промпты ниже используют пути от корня этой папки. Если у помощника нет доступа к файлам, прикрепи перечисленные исходники и опиши свою идею. Архивы игры, учётные данные и сохранения ему не нужны.
@@ -78,12 +78,12 @@ examples/TripleShot.nut, src/hl2_game.nut, src/weapon_catalog.hpp, src/Mods.ini
 [Рабочий TripleShot](Dimobox-HR-Mods/HRVR_Original/examples/TripleShot.nut) · [Реализация API](Dimobox-HR-Mods/HRVR_Original/src/hl2_game.nut) · [Загрузчик](Dimobox-HR-Mods/HRVR_Original/src/Setup.cs) · [Тесты](Dimobox-HR-Mods/HRVR_Original/tests/hl2_game_test.nut)
 
 <a id="android-recomp"></a>
-## 2. ZIP для Android Recompilated 1.3.11
+## 2. ZIP для Android Recompilated 1.3.12
 
-Для этого способа нужен лаунчер **Recompilated** с кнопкой **Импортировать мод**. В публичном выпуске 1.3.11 доступны исходники и тесты. APK Beta 42 относится к другому движку.
+Для этого способа нужен лаунчер **Recompilated** с кнопкой **Импортировать мод**. [Скачать APK 1.3.12](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/v1.3.12/HardReset-ARM64-1.3.12.apk). APK Beta 42 относится к другому движку.
 
 ```text
-Я делаю мод для Android ARM64, Dimobox HR Recompilated 1.3.11.
+Я делаю мод для Android ARM64, Dimobox HR Recompilated 1.3.12.
 Идея — [что должно измениться, в каком месте и как проверить результат].
 Мой ID — [новый_id латиницей]. Мне нужен ZIP для кнопки «Импортировать мод».
 

@@ -195,7 +195,7 @@ final class Launcher {
         home.addView(viewport,anchor(menuWidth,-1,Gravity.START,gutter,0));
         menu.setGravity(Gravity.CENTER_VERTICAL);
         menu.setPadding(0,dp(6),0,narrow?dp(55):dp(6));
-        TextView tag=label("ANDROID    /    1.3.11 ARM64    /    ТЕСТ",11,CYAN);
+        TextView tag=label("ANDROID    /    1.3.12 ARM64    /    ТЕСТ",11,CYAN);
         tag.setLetterSpacing(.14f);menu.addView(tag);
         LinearLayout brand=box(true);brand.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark=new ImageView(a);
@@ -373,7 +373,7 @@ final class Launcher {
         toggle(controls,"Назначать фонарь на F при запуске","lampBind",true);
         toggle(controls,"Захват физической мыши в игре","captureMouse",true);
         toggle(controls,"Тачпад в меню","menuTouchpad",false);
-        add(controls,label("Коснись заставки для входа в меню. По умолчанию нажимай прямо на пункты. "
+        add(controls,label("После вступления меню откроется автоматически. Нажимай прямо на пункты. "
             + "Если включён тачпад, веди пальцем для перемещения курсора и коснись экрана для выбора.",14,MUTED));
         add(controls,label("Кнопка ≡ справа открывает стрелки, Enter и Esc. Нажми ×, чтобы свернуть панель.",14,MUTED));
         chips(controls,"Размер кнопок","size",new String[]{"80%","100%","120%"},new String[]{"80","100","120"},"100");

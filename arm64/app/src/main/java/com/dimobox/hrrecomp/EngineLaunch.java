@@ -7,7 +7,7 @@ import java.util.*;
 
 /** Java-only launch contract shared by the SDL activity and host-side tests. */
 final class EngineLaunch {
-    static final String VERSION = "1.3.11-arm64";
+    static final String VERSION = "1.3.12-arm64";
     static boolean preferSmooth60(String soc, String deviceModel) {
         String chip=(soc==null?"":soc.trim().toUpperCase(Locale.ROOT));
         String model=(deviceModel==null?"":deviceModel.trim().toUpperCase(Locale.ROOT));
