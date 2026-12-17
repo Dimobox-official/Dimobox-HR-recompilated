@@ -4,8 +4,8 @@
 
 | Что запустить | Скачать | Как начать |
 | --- | --- | --- |
-| **ПК** · мод для оригинальной игры | [Windows x64 · 0.6.1](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.1/Dimobox-HR-Mods-0.6.1-Windows-x64.zip) | Распакуй рядом с `hr.x64.exe` и открой `Dimobox-HR-Mods.exe` |
-| **VR** · Quest Touch и OpenXR | [Тот же ZIP · 0.6.1](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.1/Dimobox-HR-Mods-0.6.1-Windows-x64.zip) | Включи Quest Link или SteamVR с OpenXR и запусти `Start-HR-Mods-VR.bat` |
+| **ПК** · мод для оригинальной игры | [Windows x64 · 0.6.2](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.2/Dimobox-HR-Mods-0.6.2-Windows-x64.zip) | Распакуй рядом с `hr.x64.exe` и открой `Dimobox-HR-Mods.exe` |
+| **VR** · Quest Touch и OpenXR | [Тот же ZIP · 0.6.2](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.2/Dimobox-HR-Mods-0.6.2-Windows-x64.zip) | Включи Quest Link или SteamVR с OpenXR и запусти `Start-HR-Mods-VR.bat` |
 | **Android** · Recompilated | [APK · ARM64 · 1.3.12](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/v1.3.12/HardReset-ARM64-1.3.12.apk) | [Как импортировать EXE и архивы Steam 1.1.3.0](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/v1.3.12) |
 | **Android** · Dimobox Engine | [APK · ARM64 · Beta 42](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta42-android/DimoboxHRRedux_beta42_arm64_debug.apk) | Установи APK и выбери папку с архивами игры |
 
@@ -13,13 +13,13 @@
 
 ## ПК и VR
 
-Мод использует установленную **Steam-версию** Hard Reset Redux. Оставь Steam запущенным. GOG в 0.6.1 не поддерживается. Для ПК и VR достаточно один раз распаковать общий архив.
+Мод использует установленную **Steam-версию** Hard Reset Redux. Оставь Steam запущенным. GOG в 0.6.2 не поддерживается. Для ПК и VR достаточно один раз распаковать общий архив.
 
 - **F3** открывает «Моды». Можно включить песочницу, оружие Half-Life 2 и свои скрипты. Настройки ПК и VR раздельные.
 - **F4** открывает «Карты». Выбери песочницу на Dimobox Engine или попробуй экспериментальный режим на движке Redux. Для импорта карт нужны локальные файлы Garry’s Mod. Оружие использует совместимые ресурсы Half-Life 2 или Garry’s Mod.
-- В 0.6.1 кнопки «Моды» и «Карты» стали на 15% меньше. Области нажатия мышью и указкой изменены вместе с кнопками. Поддержка VR проверена программно, теста в физическом шлеме пока не было.
+- В 0.6.2 исправлено управление мышью в «Модах», «Скриптах», «Картах» и меню создания объектов. Проверено на ПК в Redux и Dimobox Engine. В физическом шлеме выпуск пока не проверялся.
 
-[Релиз 0.6.1](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/original-mods-v0.6.1) · [Управление и установка](Dimobox-HR-Mods/HRVR_Original/MODS-RU.md) · [Исходники мода](Dimobox-HR-Mods) · [Сборка](Dimobox-HR-Mods/HRVR_Original/BUILD-RU.md)
+[Релиз 0.6.2](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/original-mods-v0.6.2) · [Управление и установка](Dimobox-HR-Mods/HRVR_Original/MODS-RU.md) · [Исходники мода](Dimobox-HR-Mods) · [Сборка](Dimobox-HR-Mods/HRVR_Original/BUILD-RU.md)
 
 ## Dimobox Engine · Beta 42
 

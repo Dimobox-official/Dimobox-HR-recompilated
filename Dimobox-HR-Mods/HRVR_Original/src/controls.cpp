@@ -148,7 +148,8 @@ void Controls::stepFlat(bool focused,Actions& actions,reshade::api::effect_runti
         previousCustom[id]=down;
     }
     if(!menu.open() && (key('1')||key('2')))motion.hl2=0;
-    motion.hl2Buttons=live && motion.hl2?int(key(VK_LBUTTON))+2*key(VK_RBUTTON)+4*key('R'):0;
+    motion.hl2Buttons=live && motion.hl2 && !menu.swallowingClick()
+        ?int(key(VK_LBUTTON))+2*key(VK_RBUTTON)+4*key('R'):0;
     auto& i=motion.info;
     if(!live)i.hl2Weapon=0;
     i.shotAge=std::min(10.f,i.shotAge+dt);

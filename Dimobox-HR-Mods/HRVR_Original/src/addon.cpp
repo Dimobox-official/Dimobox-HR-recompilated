@@ -45,7 +45,7 @@ struct Bridge {
         device=reinterpret_cast<ID3D11Device*>(rt->get_device()->get_native());
         controls.settings.load();
         mod=mods::enabled();flat=mod && !preview && GetEnvironmentVariableW(L"DIMOBOX_MOD_FLAT",nullptr,0)>0;
-        vrLog("Dimobox Redux 0.6.1  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
+        vrLog("Dimobox Redux 0.6.2  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
         if(!device || (!flat && !renderer.init(device))) return false;
         started=GetTickCount64();
         showGloves=(flat || controls.settings.gloves) && gloves.init(device,".",flat);

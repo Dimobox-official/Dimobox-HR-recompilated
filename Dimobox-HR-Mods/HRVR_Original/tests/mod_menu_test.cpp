@@ -13,6 +13,18 @@ void vrLog(const char* fmt,...) {
     va_list ap;va_start(ap,fmt);std::vprintf(fmt,ap);va_end(ap);std::puts("");
 }
 int main(int argc,char** argv) {
+    // Use the client size, not the back buffer or the window's screen origin.
+    MenuMouse mouse;
+    float u=0,v=0;
+    assert(mouse.normalize(960,540,1280,720,u,v) && u==.75f && v==.75f);
+    assert(mouse.normalize(720,405,1920,1080,u,v) && u==.375f && v==.375f);
+    assert(!mouse.normalize(uint32_t(-32),1,1280,720,u,v) && u<0 && v<0);
+    assert(!mouse.normalize(10,720,1280,720,u,v));
+    assert(!mouse.normalize(0,0,0,0,u,v));
+    assert(mouse.capture(true,false) && !mouse.draining);
+    assert(mouse.capture(true,true) && mouse.draining);
+    assert(mouse.capture(false,true)); // a click already dismissed the panel
+    assert(!mouse.capture(false,false) && !mouse.capture(false,true));
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,

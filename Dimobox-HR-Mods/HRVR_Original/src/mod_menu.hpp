@@ -1,11 +1,29 @@
 #pragma once
 #include <d3d11.h>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace reshade::api { struct effect_runtime; }
+
+// ReShade 6.8 reports pixels relative to the game client, even while the game
+// sees a stationary cursor. Negative coordinates outside the client wrap to uint32.
+struct MenuMouse {
+    bool draining=false;
+    static bool normalize(uint32_t x,uint32_t y,int width,int height,float& u,float& v) {
+        u=v=-1;
+        if(width<=0 || height<=0 || x>=uint32_t(width) || y>=uint32_t(height))return false;
+        u=float(x)/width; v=float(y)/height;
+        return true;
+    }
+    // Keep an action that closed the panel from becoming a shot while held.
+    bool capture(bool panel,bool held) {
+        draining=held && (panel || draining);
+        return panel || draining;
+    }
+};
 
 struct ModOptions {
     bool hl2=false, sandbox=false, english=false;
@@ -26,6 +44,7 @@ public:
     ~ModMenu();
     bool init(ID3D11Device* device);
     bool open() const;
+    bool swallowingClick() const;
     // Feed normalized controller pointer each frame, or (-1,-1,false) when
     // invalid. If true, do not forward this trigger to the underlying game.
     bool point(float u,float v,bool held);

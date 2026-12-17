@@ -38,6 +38,9 @@ try {
         Invoke-Compile tests/firearms_test.cpp @hands @libs -o build/firearms_test.exe
         Invoke-Compile tests/wrist_hud_test.cpp @hands @libs -o build/wrist_hud_test.exe
         Invoke-Compile tests/mod_menu_test.cpp build/mod_menu.o @libs -o build/mod_menu_test.exe
+        Invoke-Compile tests/sandbox_pointer_test.cpp -o build/sandbox_pointer_test.exe
+        & ./build/sandbox_pointer_test.exe
+        if($LASTEXITCODE){throw 'Sandbox cursor test failed'}
         Invoke-Compile tests/hl2_models_test.cpp @hands @libs -o build/hl2_models_test.exe
         Invoke-Compile tests/arsenal_wheel_test.cpp @hands @libs -o build/arsenal_wheel_test.exe
         Invoke-Compile tests/hl2_pose_test.cpp @libs -o build/hl2_pose_test.exe

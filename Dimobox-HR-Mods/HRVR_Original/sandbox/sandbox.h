@@ -40,7 +40,7 @@ struct Sandbox {
     float moonYaw=0,boltYaw=0,stormTime=0,flash=0,flightYaw=0;
     bool orbit=false;
     bool prevFire=false,lockFire=false,wasThird=false,vrRideThird=false;
-    int tab=0,cell=0,held=-1,ride=-1,item=-1,lastGun=0,oldMode[2]{},oldGun=0;
+    int tab=0,cell=0,hovered=-1,held=-1,ride=-1,item=-1,lastGun=0,oldMode[2]{},oldGun=0;
     bool oldKatana=false;
     float distance=4,turn=0,speed=0,noticeTo=0,savedXp=0,rep=0;
     float spawn[3]{},rideYaw=0,beamFrom[3]{},beamEnd[3]{};
