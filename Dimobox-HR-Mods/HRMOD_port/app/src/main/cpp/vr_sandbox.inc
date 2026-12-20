@@ -188,7 +188,7 @@ static bool vrSandboxMenu(App& a,float dt){
     v.yaw=v.gameYaw;
     vrReadHands(dt);
     auto& L=v.h[0];auto& R=v.h[1];
-    if(!v.gameInit||v.levelPtr!=a.level.get()||v.quick)return false;
+    if(!v.gameInit||v.levelPtr!=a.level.get()||v.quick||a.upgradeOpen)return false;
     const bool wasOpen=sb.open;
     if(L.b2P)sb.toggle(a);
     if(!wasOpen&&!sb.open){vrSb.panel=false;return false;}

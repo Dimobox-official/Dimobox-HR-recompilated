@@ -79,3 +79,18 @@ assert(w.user.bought==1 && w.user.points==0 && bridge.hudUpgradeStatus==3);
 bridge.updateTerminal(w,false,null,38.0);
 assert(!bridge.hudUpgrade && !bridge.hudUpgradePending);
 ::print("XR terminal: native group, prompt, cancel, confirm, off-screen, tracking loss and exit passed\n");
+
+local testScene={
+    GetPC=function(){return {
+        GetPosition=function(){return {X=0,Y=0};},
+        GetOrientation=function(){return {MulByVector=function(v){return {X=0,Y=1};}};}
+    };},
+    GetUser=function(){return {
+        qm_radarItems=[{Type=0},{Type=1}],
+        IsUpgradeActive=function(id,pc){return id=="misc_0_1";}
+    };},
+    GetById=function(id){return {GetPosition=function(){return {X=45,Y=0};}};}
+};
+::VectorConstants <- {EY=1};
+assert(bridge.radarPacket(testScene)==" R 1 40300");
+::print("XR radar: right contact, XP filter passed\n");

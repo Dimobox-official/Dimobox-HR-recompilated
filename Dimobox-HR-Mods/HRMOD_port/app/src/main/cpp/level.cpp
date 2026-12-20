@@ -210,6 +210,7 @@ vec2 wetRipple(vec2 p) {
 }
 void main(){
   vec2 uv = vUV * uBaseUV.xy + uBaseUV.zw * uTime;
+  vec2 dxUV = dFdx(vUV), dyUV = dFdy(vUV);
   vec4 c = texture(uTex, uv);
   if (uAlpha > 0.0 && c.a < uAlpha) discard;
   vec3 n = normalize(vN);
@@ -220,16 +221,19 @@ void main(){
   if (dc < HR_SPEC_FAR && (uHasN > 0.5 || uDetK.x + uDetK.y > 0.5)) {
     float near = 1.0 - smoothstep(HR_SPEC_NEAR, HR_SPEC_FAR, dc);   // детали гаснут к краю ближней зоны — без скачка
     vec2 duv = vUV * uDetUV.xy + uDetUV.zw * uTime;
-    if (uDetK.x > 0.5) c.rgb = clamp(c.rgb + (texture(uDet, duv).rgb - 0.5) * near, 0.0, 1.0);
+    if (uDetK.x > 0.5) {
+      vec3 detail = textureGrad(uDet,duv,dxUV*uDetUV.xy,dyUV*uDetUV.xy).rgb - .5;
+      c.rgb = clamp(c.rgb + (uDetK.x > 1.5 ? c.rgb * .8 : vec3(1.0)) * detail * near, 0.0, 1.0);
+    }
     vec3 tn = vec3(0.0, 0.0, 1.0);
     vec4 d = vec4(0.5, 0.5, 0.0, 0.35);
     if (uHasN > 0.5) {
-      d = texture(uNrm, uv);
+      d = textureGrad(uNrm,uv,dxUV*uBaseUV.xy,dyUV*uBaseUV.xy);
       if (uMatK.z > 0.5) envMask = d.a;
       vec2 xy = d.rg * 2.0 - 1.0;
       tn = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
     }
-    if (uDetK.y > 0.5) tn = normalize(tn + vec3((texture(uDetN, duv).rg * 2.0 - 1.0) * (uDetK.z * near), 0.0));
+    if (uDetK.y > 0.5) tn = normalize(tn + vec3((textureGrad(uDetN,duv,dxUV*uDetUV.xy,dyUV*uDetUV.xy).rg * 2.0 - 1.0) * (uDetK.z * near), 0.0));
     vec3 T = vT.xyz - n * dot(vT.xyz, n);
     float tl = dot(T, T);
     if (tl > 1e-6) {
@@ -1198,7 +1202,7 @@ float Level::loadStep(const Archives& A, int budgetMs) {
                     LOGI("diffuse TGA: %s %dx%d", p.c_str(), img.w, img.h);
                 }
                 ++diffuseCount;
-                if (texUpscale && !mt.blend && !mt.decal && !mt.unlit && mt.alphaRef<=0.f &&
+                if (texUpscale && mt.name.rfind("dmgm_",0)!=0 && mt.name.rfind("dmfg_",0)!=0 && !mt.blend && !mt.decal && !mt.unlit && mt.alphaRef<=0.f &&
                     p.find("/hud/")==std::string::npos && p.find("/gui/")==std::string::npos &&
                     diffuse2x::apply(img,upscaleBytes)) {
                     if (++upscaleCount<=4 || getenv("HR_AUDIT"))
@@ -1461,7 +1465,7 @@ void Level::bindMat(const Material& mt) {
         if (dn) { glActiveTexture(GL_TEXTURE5); glBindTexture(GL_TEXTURE_2D, mt.dntex); }
         glActiveTexture(GL_TEXTURE0);
         bool ground = mt.rainSurface && !mt.blend && !mt.decal && !mt.unlit && mt.alphaRef <= 0.f && !mt.etex;
-        glUniform4f(uDetK, dd ? 1.f : 0.f, dn ? 1.f : 0.f, mt.detNScale, ground ? 1.f : 0.f);
+        glUniform4f(uDetK, dd ? (mt.name.rfind("dmfg_",0)==0 ? 2.f : 1.f) : 0.f, dn ? 1.f : 0.f, mt.detNScale, ground ? 1.f : 0.f);
         glUniform4fv(uDetUV, 1, mt.detUV);
     }
     if (mt.envTex && envMaps) {

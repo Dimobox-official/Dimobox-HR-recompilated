@@ -93,7 +93,7 @@ function materialFactory(mesh,read,report) {
     if(!name)return null
     const data=read('materials/'+matKey(name)+'.vtf')
     if(!data)return null
-    try{return vtfToDds(data,limit)}
+    try{return vtfToDds(data,limit,true)}
     catch(e){report.warnings.add(name+': '+e.message);return null}
   }
   function texture(name,opts,index,outdoor,solid){

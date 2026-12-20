@@ -31,8 +31,12 @@ $resources = @(
 $options = @('/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001',
              '/reference:System.IO.Compression.dll','/reference:System.Windows.Forms.dll')
 if ($Mods) {
+    if(!(Test-Path "$PSScriptRoot/../HRMOD_port/app/src/main/assets/sandbox/pc_arch_dimobox_sandbox.bin")){
+        & node "$PSScriptRoot/../HRMOD_port/pc/tools/create_sandbox.mjs"
+        if($LASTEXITCODE){throw 'Tideworks build failed'}
+    }
     $options += '/define:MOD_LOADER'
-    $resources += 'build\Dimobox-Sandbox.exe','src\Mods.ini'
+    $resources += 'build\Dimobox-Sandbox.exe','src\Mods.ini','..\HRMOD_port\app\src\main\assets\sandbox\pc_arch_dimobox_sandbox.bin'
 }
 if ($Portable) {
     $runtime=Join-Path $PSScriptRoot 'build/host-test/dxgi.dll'
@@ -77,6 +81,7 @@ try {
         $lines = @('@echo off','setlocal','"%~dp0Dimobox-HR-Mods.exe" --vr','exit /b %errorlevel%')
         [IO.File]::WriteAllLines($bat, [string[]]$lines, [Text.Encoding]::ASCII)
         Install-PackageFile $exe 'Dimobox-HR-Mods.exe'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'MODS-RU.md') -Destination (Join-Path $dist 'MODS-RU.md') -Force
         Install-PackageFile $bat 'Start-HR-Mods-VR.bat'
         $scripts=Join-Path $dist 'DimoboxMods'
         New-Item -ItemType Directory -Force $scripts | Out-Null

@@ -87,6 +87,20 @@
    if(box.result!=expected) ::print("redux code "+code+" error "+box.error+"\n");
    assert(box.result==expected);
  };
+ w.user.qm_FreeCam <- false;
+ w.user.FlyMode <- function(mode){qm_FreeCam=mode;};
+ w.user.PCFireStop <- function(id){};
+ w.user.blocked <- false;
+ w.user.SetFireDisablingFlag <- function(on,flag){blocked=on;};
+ a.GetAI <- function(){return this;};
+ a.GetReputation <- function(){return this;};
+ a.qm_Affiliation <- 5;
+ a.SetVisibilityMasks <- function(owner){assert(this==owner);};
+ run(22);assert(box.fly && w.user.qm_FreeCam);
+ dat.reduxId++;bridge.reduxTick(w,null,dat,3.0,false);
+ assert(!box.fly && !w.user.qm_FreeCam);
+ run(23);assert(a.qm_Affiliation==0);
+ run(23);assert(a.qm_Affiliation==5);
  local low=bridge.reduxPlace({eye=::Vector(0,0,1.6),dir=::Vector(0,0.12,-0.99)},
                             {Radius=0.4,IsFlyer=true},true);
  assert(low && low.Y>5.0 && low.Z>1.5);
@@ -98,6 +112,11 @@
  run(11);assert(a.Immortal);run(11);assert(!a.Immortal);
  run(14);assert(a.HP==100 && a.SP==70 && a.EP1==70 && a.EP2==99);
  ::QPhysic.oid=201;
+ local tool={flat=true,tool=1,hl2Buttons=0};
+ bridge.reduxFlatTool(w,pl,tool);assert(!a.gun.visible && w.user.blocked);
+ tool.hl2Buttons=1;bridge.reduxFlatTool(w,pl,tool);assert(box.held);
+ tool.hl2Buttons=0;bridge.reduxFlatTool(w,pl,tool);assert(!box.held);
+ bridge.hl2Stop(w);assert(a.gun.visible && !w.user.blocked);
  run(8);assert(box.held && body.v!=null);run(8);assert(!box.held);
  run(8);run(12);assert(!box.held && body.v.Y>20);
  run(9);assert(box.objects.len()==4 && w.objs[201].dead);

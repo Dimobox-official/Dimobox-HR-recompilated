@@ -76,13 +76,15 @@ struct Feedback {
     int skillPoints=0,terminal=0,achievementSerial=0,achievementIndex=0,achievementStars=0;
     int mainMenu=0,hl2=0,reserve=0,reload=-1,reloadCount=0,emptyCount=0,warned=0,yaw=0,pitch=0;
     int reduxMap=0,reduxId=0,reduxResult=0,reduxCount=0,vehicle=0;
-    int laserCm=0,reduxReason=0,upgrade=0,upgradeStatus=0,menuPage=0;
+    int laserCm=0,reduxReason=0,upgrade=0,upgradeStatus=0,menuPage=0,cheats=0;
+    int radarCount=0,radar[16]{};
     bool read(const char *s) {
+        radarCount=0;
         char extra=0;
         int offset=0;
         reduxMap=reduxId=reduxResult=reduxCount=vehicle=0;
         laserCm=reduxReason=0;
-        upgrade=upgradeStatus=menuPage=0;
+        upgrade=upgradeStatus=menuPage=cheats=0;
         int n=std::sscanf(s,"%u %d %u %u %u %d %d %d %d %d %u %u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %n",
             &seq,&game,&shots,&contact[0],&contact[1],&equipped,&health,&armor,&ammo,
             &heldMask,&lastSelection,&errors,&modeMask,&modeCurrent,&bladeHidden,&bladeVisible,&gunHidden,
@@ -104,8 +106,26 @@ struct Feedback {
                     int menuOffset=0;
                     if(std::sscanf(extension,"%d %d %n",&upgrade,&upgradeStatus,&menuOffset)!=2 ||
                        upgrade<0 || upgrade>45 || upgradeStatus<0 || upgradeStatus>3 || (!upgrade && upgradeStatus))return false;
-                    if(extension[menuOffset] && (std::sscanf(extension+menuOffset,"%d %c",&menuPage,&extra)!=1 ||
-                       menuPage<0 || menuPage>1))return false;
+                    if(extension[menuOffset]){
+                        int used=0;
+                        if(std::sscanf(extension+menuOffset,"%d %n",&menuPage,&used)!=1 || menuPage<0 || menuPage>1)return false;
+                        const char* flags=extension+menuOffset+used;
+                        if(*flags){
+                            int nFlags=0;
+                            if(std::sscanf(flags,"%d %n",&cheats,&nFlags)!=1 || cheats<0 || cheats>3)return false;
+                            flags+=nFlags;
+                            if(*flags){
+                                int step=0;
+                                if(std::sscanf(flags,"R %d %n",&radarCount,&step)!=1 || radarCount<0 || radarCount>16)return false;
+                                flags+=step;
+                                for(int i=0;i<radarCount;i++){
+                                    if(std::sscanf(flags,"%d %n",&radar[i],&step)!=1 || radar[i]<0 || radar[i]>=80802)return false;
+                                    flags+=step;
+                                }
+                                if(*flags)return false;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -253,6 +273,7 @@ struct Motion {
         info.shotAge=10.f;
         info.health=info.armor=info.ammo=-1;
         info.ammoFraction=info.xpFraction=info.staminaFraction=0.f;
+        info.radarCount=0;
         info.skillPoints=info.terminal=info.achievementIndex=info.achievementStars=0;
         hl2=hl2Buttons=info.hl2Weapon=info.selectedId=info.reserve=0;
         info.reloadProgress=-1; info.arsenal=false;
@@ -268,6 +289,8 @@ struct Motion {
         info.health=msg.health;info.ammo=msg.ammo;info.armor=msg.armor;
         info.ammoFraction=msg.ammoFraction*.001f; info.xpFraction=msg.xpFraction*.001f;
         info.staminaFraction=msg.staminaFraction*.001f;
+        info.radarCount=msg.radarCount;
+        for(int i=0;i<msg.radarCount;i++)info.radar[i]=msg.radar[i];
         info.skillPoints=msg.skillPoints;
         info.terminal=msg.terminal;
         info.upgradeStatus=msg.upgrade==upgrade?msg.upgradeStatus:0;
@@ -528,7 +551,10 @@ struct Motion {
         if(k<=0 || size_t(n+k)>=cap)return -1;
         n+=k;
         Vec offset=info.laserOffset;
-        if(enabled && !flat && upgrade>0 && upgrade<=45){
+        if(enabled && flat && (info.sandboxTool==1 || info.sandboxTool==2)){
+            if(size_t(n)+2>=cap)return -1;
+            dst[n++]=' ';dst[n++]=char('3'+info.sandboxTool);dst[n]=0;
+        }else if(enabled && !flat && upgrade>0 && upgrade<=45){
             k=std::snprintf(dst+n,cap-n," 2 %d",upgrade);
             if(k<=0 || size_t(n+k)>=cap)return -1;
             n+=k;

@@ -2,7 +2,7 @@
 #include <algorithm>
 
 // Screen geometry is identical for touch, controller navigation and desktop clicks.
-static const char* const sbTabs[]={"Инструменты","Объекты","NPC","Мир и свет","Half-Life 2","Игрок и читы","Погода","HL2 и физика","Каталог HL2"};
+static const char* const sbTabs[]={"Инструменты","Объекты","NPC","Мир и свет","Half-Life 2","Игрок и читы","Погода","HL2 и физика","Каталог HL2","Враги и боссы","Анимации"};
 static constexpr int sbCatalogTab=8;
 static constexpr int sbTabCount=int(sizeof(sbTabs)/sizeof(sbTabs[0]));
 static constexpr float sbTabPitch=.652f/sbTabCount;

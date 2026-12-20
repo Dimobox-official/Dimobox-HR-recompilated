@@ -19,13 +19,14 @@ struct GloveInfo {
     bool wheel = false, english = false;
     int modeMask = 0, modeCurrent = 0, modeSelected = 0;
     float ammoFraction = 0.f, xpFraction = 0.f, staminaFraction = 1.f;
+    int radarCount=0, radar[16]{};
     int skillPoints = 0;
     uint64_t hudTimeMs = 0;
     int achievementIndex = 0, achievementStars = 0;
     float achievementAge = 0.f;
     int terminal = 0;
     int upgrade=0,upgradeStatus=0;
-    int hl2Weapon = 0, selectedId = 0;
+    int sandboxTool = 0, hl2Weapon = 0, selectedId = 0;
     const WeaponCatalog* catalog = nullptr;
     bool flat = false, arsenal = false;
     int highlighted = 0, reserve = 0;

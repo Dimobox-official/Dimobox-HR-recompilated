@@ -10,6 +10,7 @@ public:
     ~Hl2Models();
     bool init(ID3D11Device*,const char* archives);
     bool has(int id) const;
+    bool hasTool(int tool) const;
     static float muzzle(int id);
     static tracking::Vec laserOffset(int id);
     void draw(ID3D11DeviceContext*,const VrFrame&,const GloveInfo&,bool srgb);

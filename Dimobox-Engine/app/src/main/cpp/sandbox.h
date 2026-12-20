@@ -3,6 +3,7 @@
 #include <array>
 
 struct App;
+class Game;
 struct Sandbox {
     enum Shape {Phys, Tool, Pistol, Compact, Shot, Pulse, Bow, Rocket, Bar, Magnum,
                 Crate, Drum, Chair, Cone, Block, Car, Boat, Jeep, Count};
@@ -19,7 +20,8 @@ struct Sandbox {
     std::array<Mesh,Count> models;
     std::array<Prop,64> props;
     GLuint program=0,sky=0,emptyVao=0;
-    Part beamPart;
+    Part beamPart,toolHands[2];
+    bool touchGrab=false,touchPress=false;
     LightUniforms lights;
     bool active=false,open=false,third=false,night=false,rain=false,hdr=true,post=true;
     bool snow=false,storm=false,moon=true,stars=true,mist=false;
@@ -28,7 +30,17 @@ struct Sandbox {
     bool orbit=false;
     bool prevFire=false,lockFire=false,wasThird=false;
     int tab=0,cell=0,held=-1,ride=-1,item=-1,lastGun=0,oldMode[2]{},oldGun=0;
-    bool oldKatana=false;
+    bool oldKatana=false,beforePreview=false;
+    int rosterPage=0;
+    bool spawnCombat(App&,int);
+#ifdef HR_PC
+    void testCombat(App&);
+#endif
+    void stopPreview(Game&);
+    void previewAction(App&,int);
+#ifdef HR_PC
+    void auditAnimations(App&);
+#endif
     float distance=4,turn=0,speed=0,noticeTo=0,savedXp=0,rep=0;
     float spawn[3]{},rideYaw=0,beamFrom[3]{},beamEnd[3]{};
     bool beam=false,reflect=true;

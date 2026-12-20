@@ -118,7 +118,7 @@ xr.decode <- function(text)
                 result.reduxId = v[47].tointeger();
                 result.reduxAction = v[48].tointeger();
                 if (v[47].len()>9 || v[48].len()>4 || result.reduxAction>8199 ||
-                    (result.reduxAction>21 && result.reduxAction<100) ||
+                    (result.reduxAction>23 && result.reduxAction<100) ||
                     (!result.reduxId && result.reduxAction)) return null;
                 if (v.len()>=51) {
                     if (v[49].len()!=3 || v[50].len()>3) return null;
@@ -126,8 +126,10 @@ xr.decode <- function(text)
                     result.reticle <- v[50].tointeger();
                     if (result.eyeCm<140 || result.eyeCm>205 || result.reticle>100) return null;
                     if (v.len()==52) {
-                        if (v[51]!="1" || result.flat) return null;
-                        result.spawnPanel <- true;
+                        if (result.flat && !result.hl2 && (v[51]=="4" || v[51]=="5"))
+                            result.tool <- v[51].tointeger()-3;
+                        else if (!result.flat && v[51]=="1") result.spawnPanel <- true;
+                        else return null;
                     }
                     if (v.len()==53) {
                         if (v[51]!="2" || v[52].len()>2 || result.flat) return null;
@@ -348,7 +350,11 @@ xr.ack <- function(now, ready, inMenu, yaw, pitch)
         " " + (hl2.warned ? 1 : 0) + " " + yaw + " " + pitch +
         " " + redux.map + " " + redux.id + " " + redux.result + " " + (catalogMap ? reduxCatalog.len() : 0) +
         " " + (redux.vehicle ? (redux.vehicle.third ? 2 : 1) : 0) +
-        " " + laserCm + " " + redux.reason + " " + hudUpgrade + " " + hudUpgradeStatus + " " + (menuPage ? 1 : 0);
+        " " + laserCm + " " + redux.reason + " " + hudUpgrade + " " + hudUpgradeStatus + " " + (menuPage ? 1 : 0) +
+        " " + ((redux.fly ? 1 : 0) | (redux.mask!=null ? 2 : 0));
+    if(ready && !inMenu) {
+        try { status+=radarPacket(::q_World); } catch(ignored) {}
+    }
     if (status == lastStatus && now >= lastAck && now - lastAck < 0.20) return;
     gameplay = ready;
     try
@@ -380,7 +386,7 @@ xr.tick <- function()
             resetTerminal();
         }
         local pc = player(world);
-        ready = pc != null;
+        ready = pc != null || (redux.map && redux.fly && world.GetArea()!=null && world.GetUser().qm_FreeCam && !::QSystem.IsPaused());
         if (!ready) {
             try { inMenu = mainMenu(world); } catch (ignored) {}
         } else if (world.qm_CachedCameraOrientation) {
@@ -390,17 +396,21 @@ xr.tick <- function()
         }
         reduxTick(world,pc,sample,now,inMenu);
         try {catalogRefresh(world,now);} catch (err) {redux.error=err.tostring();}
-        local live = ready && sample != null && sample.enabled;
+        local live = pc != null && !redux.fly && sample != null && sample.enabled;
         try { traceLaser(live && !sample.flat && !redux.vehicle && !terminalState ? world : null,
                          live && !sample.flat && !redux.vehicle && !terminalState ? sample : null); }
         catch (ignored) {laserCm=0;}
         if (flatMode != false) {
-            if (live && sample.hl2 && !redux.vehicle) hl2Game(world,pc,sample,now);
+            if (live && "tool" in sample && redux.map && !redux.vehicle && !redux.fly) reduxFlatTool(world,pc,sample);
+            else if (live && sample.hl2 && !redux.vehicle) {
+                if (flatTool) hl2Stop(world);
+                hl2Game(world,pc,sample,now);
+            }
             else hl2Stop(world);
         } else {
             try { observeAchievements(world,now); }
             catch (e) { noticeWarned = true; }
-            local machine = ready && world.GetUser().qm_upgradeMachineActive;
+            local machine = pc != null && world.GetUser().qm_upgradeMachineActive;
             try { updateTerminal(world,machine,live ? sample : null,now); }
             catch (e) {
                 terminalState = machine ? 3 : 0;

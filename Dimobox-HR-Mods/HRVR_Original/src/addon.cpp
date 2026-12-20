@@ -46,7 +46,7 @@ struct Bridge {
         controls.settings.load();
         controls.motion.eyeCm=std::clamp(int(GetPrivateProfileIntW(L"VR",L"EyeHeightCm",185,L".\\DimoboxVR.ini")),140,205);
         mod=mods::enabled();flat=mod && !preview && GetEnvironmentVariableW(L"DIMOBOX_MOD_FLAT",nullptr,0)>0;
-        vrLog("Dimobox Redux 0.6.4  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
+        vrLog("Dimobox Redux 0.6.6  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
         if(!flat) vrLog("VR standing eyes=%d cm, vertical FOV=%.1f",
                          controls.motion.eyeCm,controls.settings.vfov);
         if(!device || (!flat && !renderer.init(device))) return false;
@@ -190,7 +190,7 @@ struct Bridge {
         if(flat) {
             controls.stepFlat(here,headset.actions,owner);
             const auto& info=controls.motion.info;
-            if(here && info.hl2Weapon && showGloves){
+            if(here && (info.hl2Weapon || info.sandboxTool) && showGloves){
                 VrFrame f;
                 f.head.ok=f.eye[0].ok=true;
                 float t=std::max(std::tan(44.f*.008726646f),.56f/aspect);

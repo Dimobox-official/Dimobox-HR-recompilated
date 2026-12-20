@@ -10,7 +10,12 @@ namespace hr {
 struct AvatarRig {
     const Clip *idle = nullptr, *run[8]{}, *sprint = nullptr, *jump = nullptr,
                *land = nullptr, *seat = nullptr;
-    const Clip *torso[2][3]{};
+    const Clip *torso[2][3]{}, *mount[3]{}, *unmount[3]{}, *turn[2]{}, *stop=nullptr;
+    const Clip *jumpUp=nullptr,*jumpFar=nullptr,*landFast=nullptr,*dead=nullptr,*fall=nullptr;
+    const Clip *swordMove[2]{},*useAction=nullptr;
+    int equipped=-1,previous=-1;
+    float swapTime=1,stopTime=1,turnTime=0,useTime=0;
+    bool rightTurn=false,launched=false;
     int hips = -1, spine = -1, chest = -1, hand = -1, slot = -1;
     std::vector<uint8_t> upper;
     std::vector<Xform> pose, target, scratch;
@@ -21,6 +26,7 @@ struct AvatarRig {
 
     void reset() {
         pose.clear(); world.clear(); palette.clear();
+        equipped=previous=-1;swapTime=stopTime=1;turnTime=useTime=0;useAction=nullptr;launched=false;
         contact = 1; air = clock = speed = pitch = gait = 0;
         facing[0] = 1; facing[1] = 0;
     }
@@ -51,6 +57,14 @@ struct AvatarRig {
         jump = load("bottom_jump_front1");
         land = load("bottom_jump_landing1");
         seat = load("bottom_idle_crouch");
+        jumpUp=load("bottom_jump_up1");jumpFar=load("bottom_jump_front2");
+        landFast=load("bottom_jump_landing2");stop=load("bottom_run_stand_0_stop");
+        turn[0]=load("bottom_legs_rotate_left");turn[1]=load("bottom_legs_rotate_right");
+        dead=load("full_idle_stand_dead");fall=load("full_jump_fly");
+        mount[0]=load("kinetic/top_kinectic_mount");unmount[0]=load("kinetic/top_kinectic_unmount");
+        mount[1]=load("energetic/top_energetic_mount");unmount[1]=load("energetic/top_energetic_unmount");
+        mount[2]=load("sword/top_idle_stand_sword_mount1");unmount[2]=load("sword/top_idle_stand_sword_unmount1");
+        swordMove[0]=load("sword/top_run_stand_0_sword");swordMove[1]=load("sword/top_sprint_stand_0_sword");
         for (int g=0; g<2; ++g) {
             const std::string kind = g ? "energetic" : "kinetic";
             int i=0;
@@ -90,23 +104,28 @@ struct AvatarRig {
 
     void step(const Skeleton& sk, const float* feet, const float* vel,
               const float* look, bool grounded, float dt, int view, int item,
-              const Clip* action, float at, bool repeat, float* grip) {
+              const Clip* action, float at, bool repeat, float* grip,bool fullBody=false,bool preview=false) {
         if (!idle) return;
         dt = std::clamp(dt, 0.f, .1f);
         const bool seated = view == 3;
         const float l = std::hypot(look[0],look[1]);
+        const float delta=std::atan2(facing[1]*look[0]-facing[0]*look[1],facing[0]*look[0]+facing[1]*look[1]);
+        if(!pose.empty() && std::abs(delta)>dt*.75f && std::abs(delta)<1.2f){
+            rightTurn=delta>0;turnTime=.18f;
+        }else turnTime=std::max(0.f,turnTime-dt);
         if (l > .0001f) { facing[0]=look[0]/l; facing[1]=look[1]/l; }
         const float fx=facing[0], fy=facing[1];
         const float m[16] = {fy,-fx,0,0, fx,fy,0,0, 0,0,1,0, feet[0],feet[1],feet[2],1};
         std::memcpy(model, m, sizeof m);
         const float current = seated ? 0.f : std::hypot(vel[0],vel[1]);
         const float smooth = pose.empty() ? 1.f : 1.f-std::exp(-18.f*dt);
+        stopTime=(speed>2.f && current<.25f && grounded && !seated)?0:stopTime+dt;
         speed += (current-speed)*smooth;
         const float aim = seated ? 0.f : std::clamp(std::atan2(look[2],l),-.95f,.95f);
         pitch += (aim-pitch)*smooth;
         const float forward = fx*vel[0] + fy*vel[1], right = fy*vel[0] - fx*vel[1];
         const float move = std::clamp((speed-.12f)/2.4f,0.f,1.f);
-        const float fast = std::clamp((speed-5.8f)*.56f,0.f,1.f)
+        const float fast = std::clamp((speed-9.15f)*.6f,0.f,1.f)
                          * std::clamp((forward/std::max(.01f,current)-.60f)*3.f,0.f,1.f);
         clock += dt;
         if (grounded || seated) {
@@ -115,7 +134,10 @@ struct AvatarRig {
             air = 0;
             gait += dt*std::min(speed,10.f)/(3.28f+.77f*fast);
             gait -= std::floor(gait);
-        } else air += dt;
+        } else {
+            if(air==0)launched=current>1.2f;
+            air+=dt;
+        }
         auto blendClip = [&](const Clip* c, float time, bool loop, float weight) {
             if (!c || weight <= 0) return;
             if (weight >= 1) { c->sample(time,loop,sk,target); return; }
@@ -129,7 +151,12 @@ struct AvatarRig {
         } else if (air > .035f && jump) {
             // The first jump arc is followed by a loop of airborne strides.
             // Vertical displacement comes from physics, never from root motion.
-            jump->sample(std::min(.78f, .16f+air),false,sk,target);
+            auto* start=(!launched && jumpUp)?jumpUp:jump;
+            // The input has already launched the capsule. Skip the anticipation
+            // frames during which the authored feet still push against the floor.
+            start->sample(.16f+air,false,sk,target);
+            if(launched && air>.45f)blendClip(jumpFar,air-.45f,true,std::min(1.f,(air-.45f)*8));
+            if(air>1.f)blendClip(fall,air-1.f,true,std::min(1.f,(air-1.f)*6));
         } else {
             if (move > .001f && current > .10f) {
                 float sector = std::atan2(right,forward) * (4.f/3.141592654f);
@@ -146,8 +173,11 @@ struct AvatarRig {
                 blendClip(sprint,gait*period(sprint),true,fast);
                 if (move < 1.f) blendClip(idle,clock,true,1.f-move);
             }
-            if (land && contact < period(land))
-                blendClip(land,contact,false,std::min(1.f,(period(land)-contact)*6.f));
+            if(current<.25f && turnTime>0)blendClip(turn[rightTurn],clock,true,turnTime/.18f);
+            if(stop && current<.25f && stopTime<period(stop))blendClip(stop,stopTime,false,std::min(1.f,(period(stop)-stopTime)*7));
+            const Clip* touch=launched && landFast?landFast:land;
+            if(touch && contact<period(touch))
+                blendClip(touch,contact,false,std::min(1.f,(period(touch)-contact)*6.f));
         }
         const Clip* upperClip = action;
         if (!action) {
@@ -157,14 +187,28 @@ struct AvatarRig {
             at = type ? gait*period(upperClip) : clock;
             repeat = true;
         }
-        if (upperClip) {
+        item=std::clamp(item,0,2);
+        if(equipped!=item){previous=equipped;equipped=item;swapTime=previous<0?1.f:0.f;}
+        swapTime+=dt;
+        if(!fullBody && !seated){
+            if(item==2 && move>.5f && (!action || repeat) && swordMove[fast>.5f]){
+                upperClip=swordMove[fast>.5f];at=gait*period(upperClip);repeat=true;
+            }
+            if(swapTime<.45f && previous>=0 && (!action || repeat)){
+                bool out=swapTime<.20f;
+                const Clip* change=out?unmount[previous]:mount[item];
+                if(change){upperClip=change;at=(out?swapTime/.20f:(swapTime-.20f)/.25f)*period(change);repeat=false;}
+            }
+        }
+        if(fullBody && action)action->sample(at,repeat,sk,target);
+        else if (upperClip) {
             upperClip->sample(at,repeat,sk,scratch);
             for (size_t i=0; i<target.size(); ++i) if (upper[i]) target[i]=scratch[i];
         }
-        tilt(target[chest],pitch*.70f);
+        if(!fullBody)tilt(target[chest],pitch*.70f);
         // Ignore extracted trajectory for all clips, including diagonals.
         target[0].t[0] = target[0].t[1] = target[0].t[2] = 0;
-        if (pose.empty()) pose=target;
+        if (pose.empty() || preview) pose=target;
         else {
             const float alpha = 1.f-std::exp(-32.f*dt);
             for (size_t i=0;i<pose.size();++i) mix(pose[i],target[i],alpha);

@@ -32,6 +32,7 @@ export class SandboxMesh {
   mats=new Set()
   vertices=0
   triangles=0
+  seen=new Set()
   constructor(name) {
     if(!/^[a-z0-9_]{1,48}$/.test(name))throw Error('Bad map id')
     this.id=name
@@ -73,6 +74,9 @@ export class SandboxMesh {
       g={id,v:0,vertices:[],indices:[],min:[1e9,1e9,1e9],max:[-1e9,-1e9,-1e9]}
       chain.push(g)
     }
+    // Keep the fractional bits of half-precision tiled BSP coordinates.
+    // The integer translation is identical at all vertices of a face.
+    const wrap=[0,1].map(k=>textureAxes?Math.round(uv.reduce((s,p)=>s+p[k],0)/vertices.length):0)
     const start=g.v,raw=Buffer.alloc(vertices.length*32)
     for(let i=0;i<vertices.length;i++) {
       const o=i*32,p=vertices[i]
@@ -84,13 +88,18 @@ export class SandboxMesh {
       raw.writeUInt32LE(packed(tangent,sign),o+12)
       raw.writeUInt32LE(0xffffffff,o+16)
       raw.writeUInt32LE(packed(normals?.[i]||n),o+20)
-      raw.writeUInt16LE(half(uv[i][0]),o+24)
-      raw.writeUInt16LE(half(uv[i][1]),o+26)
+      raw.writeUInt16LE(half(uv[i][0]-wrap[0]),o+24)
+      raw.writeUInt16LE(half(uv[i][1]-wrap[1]),o+26)
     }
     g.vertices.push(raw);g.v+=vertices.length;this.vertices+=vertices.length
     const tri=(i,j,k)=>{
       const v=cross(sub(vertices[j],vertices[i]),sub(vertices[k],vertices[i]))
       if(dot(v,v)<1e-14)return
+      if(textureAxes && this.id.startsWith('gm_')){
+        const key=[i,j,k].map(t=>vertices[t].map(v=>Math.round(v*10000)).join(',')).sort().join('|')
+        if(this.seen.has(key))return
+        this.seen.add(key)
+      }
       const direction=normals?dot(v,normals[i])+dot(v,normals[j])+dot(v,normals[k]):dot(v,n)
       if(direction<0)g.indices.push(start+i,start+k,start+j)
       else g.indices.push(start+i,start+j,start+k)

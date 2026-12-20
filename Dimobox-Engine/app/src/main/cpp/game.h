@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include "combatmusic.h"
+#include "view_motion.h"
 #include <memory>
 #include <set>
 #include <string>
@@ -13,6 +14,7 @@
 #include "collision.h"
 #include "skinned.h"
 #include "avatar_rig.h"
+#include "player_library.h"
 #include "local_view.h"
 #include "avatar_inventory.h"
 #include "ragdoll.h"
@@ -84,6 +86,28 @@ struct EnemyDef {
 struct EnemyShot { float pos[3], vel[3], from[3]; float grav, dmg, radius, ttl, age = 0; int kind; };
 
 struct Enemy {
+    enum Variant { Normal, Rotor, SawSlow, SawLight, JetBomb, DoorSaw, DoorLaser };
+    Variant variant=Normal;
+    void configureVariant(const std::string& chain,bool spawning){
+        auto has=[&](const char* n){return chain.find(n)!=std::string::npos;};
+        if(def==0){
+            if(has("dlc1_bird_heli")||has("bird_saw_3"))variant=Rotor;
+            else if(has("bird_saw_jet_3")||has("bird_saw_1"))variant=SawSlow;
+            else if(has("bird_saw_jet_2")||has("bird_saw_2")||has("dlc1_bird_saw"))variant=SawLight;
+        }else if(def==1 && has("bird_bomb_jet"))variant=JetBomb;
+        else if(has("lucio_laser_jet"))variant=DoorLaser;
+        else if(has("lucio_jet"))variant=DoorSaw;
+        if(variant==Rotor || variant==SawSlow || variant==SawLight){
+            body.speedMul=variant==SawSlow?.8f:1.f;
+            if(spawning)hp=variant==Rotor?25.f:variant==SawSlow?1.f:12.f;
+        }
+        if(variant==JetBomb && spawning)hp=5;
+        if(variant==Rotor||has("lucio"))specCd=.3f;
+    }
+    int combatPhase=-1, attackStep=0;
+    float shieldTime=0, guard=0, armorHit[2]{};
+    uint8_t lostArmor=0;
+    bool anchoredTower=false;
     int def = 0;
     Player body;
     float yaw = 0, hp = 0;
@@ -145,7 +169,7 @@ struct WeaponMode {
 struct Projectile { float pos[3], vel[3]; int mode; float ttl; bool stuck = false, test = false; int bounces = 0;
                     int pool = -1, slot = -1, target = -1; float zap = 0; float R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, w[3] = {0, 0, 0}, age = 0; };
 // след пули (p_trail_test_1: sprites/trail_test) и вспышка света (pointlight из fx оружия)
-struct Tracer { float a[3], b[3], life, maxLife; };
+struct Tracer { float a[3], b[3], life, maxLife; int laser=0; };
 struct DynLight { float pos[3], col[3], r, life, maxLife; };
 // частица (как системы частиц fx оригинала): текстура, кадр из сетки, аддитивная или с прозрачностью
 struct Particle {
@@ -204,6 +228,11 @@ public:
         for(const auto& p:pickups)if(p.active)++n;
         return n;
     }
+    int testChasing() const {
+        int count=0;
+        for(const auto& e:enemies)if(e.state!=0 && e.hp>0)++count;
+        return count;
+    }
     size_t testRobots() const { return enemies.size(); }
     bool testGorilla(Level& level, const float* feet, float yaw, int phase);
     bool testEmp(Level& level, int phase, float* center);
@@ -211,6 +240,9 @@ public:
     // fwd — направление взгляда; возвращает true, если игрок погиб
     bool update(const Archives& A, Level& lvl, Player& pl, const float* eye, const float* fwd, bool fire, float dt);
     // 0=classic, 1=first person (also VR), 2=third person, 3=seated.
+    hr::PlayerLibrary playerAnimations;
+    std::string playerInteraction;
+    const char* bossStatus(bool english,float& hp,float& shield,int& phase) const;
     int avatarView = 0;
     bool avatarExternalItem = false;
     std::string avatarItemId;
@@ -254,7 +286,7 @@ public:
     bool fxHigh = true;   // частицы и следы: много / мало (настройка)
     int vibMs = 0, vibAmp = 0;   // запрос вибрации за кадр (урон, взрывы рядом)
     float recoil = 0;
-    void playDash() { if (mix && snd.dash.ok()) mix->play(snd.dash.pick(), 0.7f, 0, false, 1.15f); }
+    void playDash() { if (mix && snd.dash.ok()) mix->play(snd.dash.pick(), 0.85f, 0, false, 1.f); }
     bool startHardLanding();   // false — нет анимации
     bool landing() const { return landT >= 0; }
     // смещение камеры (мир) и поворот взгляда на этом кадре приземления
@@ -269,10 +301,48 @@ public:
     bool flashlightOn = false;
     void toggleFlashlight() { flashlightOn = !flashlightOn; }
     float flashlightPos[3] = {0, 0, 0};
+    // misc_0_0 (direction indicator) is fitted by default.
+    int suit=1;
+    float suitTime=0, suitCooldown=0, shieldDelay=0;
+    bool installed(int n)const{return n>=0 && n<15 && (suit&(1<<n));}
+    static int prerequisite(int n){return n%3?n-n%3:n==6?3:n==12?9:0;}
+    int suitCount()const{int count=0;for(int n=1;n<15;n++)count+=installed(n);return count;}
+    void restoreSuit(int mask){
+        suit=mask|1;
+        ep1Max=ep2Max=installed(9)?250.f:200.f;
+        suitTime=suitCooldown=shieldDelay=0;
+    }
+    bool install(int n){
+        if(n<=0 || n>=15 || installed(n) || !installed(prerequisite(n)) || xp<100)return false;
+        xp-=100;suit|=1<<n;
+        if(n==6)health=std::min(maxHealth(),health+25);
+        if(n==9){ep1Max=ep2Max=250;ep1+=50;ep2+=50;}
+        if(n==12)armor=std::min(maxArmor(),armor+25);
+        swordOk=thirdSlotLoaded && slotThreeAvailable();
+        return true;
+    }
+    template<class H> void fillRadar(H& hs,const float* pos,float yaw)const{
+        hs.radarCount=0;
+        if(!installed(1) && !installed(2))return;
+        const float fx=std::cos(yaw),fy=std::sin(yaw);
+        auto push=[&](const float* point,bool xpDot){
+            float x=point[0]-pos[0],y=point[1]-pos[1],d=x*x+y*y;
+            if(d>45*45 || d<.01f)return;
+            int idx=hs.radarCount,cap=xpDot?16:10;
+            if(idx>=cap){
+                idx=-1;float far=d;
+                for(int i=0;i<cap;i++)if(hs.radar[i].xp==xpDot && hs.radar[i].d>far){far=hs.radar[i].d;idx=i;}
+                if(idx<0)return;
+            }else hs.radarCount++;
+            hs.radar[idx]={(x*fy-y*fx)/45,(x*fx+y*fy)/45,d,xpDot};
+        };
+        if(installed(1))for(auto& e:enemies)if(!e.gone && e.hp>0 && e.state!=4 && !defs[e.def].neutral)push(e.body.pos,false);
+        if(installed(2))for(auto& p:pickups)if(p.active && p.info.xp>0)push(p.info.m+12,true);
+    }
     bool purchaseUpgrade(int index);
     int upgradeCost(int index) const;
     static constexpr int upgradeMax = 4;
-    int totalUpgrades() const { return upgradeLevel[0] + upgradeLevel[1] + upgradeLevel[2]; }
+    int totalUpgrades() const { return upgradeLevel[0] + upgradeLevel[1] + upgradeLevel[2] + suitCount(); }
     bool slotThreeAvailable() const { return unlockAll || totalUpgrades() > 0; }
     int availableModes(int branch) const {
         const int count = (int)modes[branch].size();
@@ -281,8 +351,8 @@ public:
     void setUnlockAll(bool enabled);
     int upgradeLevel[3] = {0, 0, 0}; // CLN, NRG и броня
     float healthBonus = 0, armorBonus = 0;
-    float maxHealth() const { return healthMax + healthBonus; }
-    float maxArmor() const { return armorMax + armorBonus; }
+    float maxHealth() const { return healthMax + healthBonus + (installed(6)?25:0); }
+    float maxArmor() const { return armorMax + armorBonus + (installed(12)?25:0); }
     // сканер M.E.U. в режиме x-ray: враг под прицелом (сквозь стены), время с захвата
     struct ScanInfo { bool on = false; float t = 0; const char* type = "unidentified"; int hp = 0, shield = 0, dist = 0, danger = 1; };
     ScanInfo scan;
@@ -300,15 +370,45 @@ public:
     // светящиеся точки (снаряды, взрывы, лучи) для отрисовки через Hud
 
     // player.nut: HP_max 100, Armor_max 75, EP1/EP2 по 200; режим automatic тратит 0.5 EP1 за выстрел
-    static constexpr float healthMax = 100, armorMax = 75, ep1Max = 200, ep2Max = 200;
+    static constexpr float healthMax = 100, armorMax = 75;
+    float ep1Max=200,ep2Max=200;
     float health = 100, armor = 0, ep1 = 200, ep2 = 200, xp = 0;   // EP1 — патроны CLN, EP2 — энергия NRG
     int kills = 0, total = 0, picked = 0;
+    bool sandboxNoTarget = false;
     bool god = false, infAmmo = false;   // отладочные тесты из меню
     float hurt = 0, muzzle = 0, hitMark = 0;
     float shake = 0;                        // тряска камеры (minigun_shake: 0.3; взрывы рядом — сильнее)
     float kickY = 0, kickP = 0, kickR = 0;  // направленный рывок взгляда (удар катаны), рад
     float kKickT = 9.f, kKickA = 0, kWindV = 0, kKickD[2] = {0, 0};
-    float gaitYaw = 0, gaitRoll = 0;
+    float gaitYaw = 0, gaitRoll = 0, gaitPitch = 0;
+    struct MotionKeys {
+        static constexpr int count=32;
+        float keys[count][9]{};
+        bool valid=false;
+        float at(float phase,int channel) const {
+            float u=phase*(count/6.283185307f);
+            int i=int(u)%count;
+            return keys[i][channel]+(keys[(i+1)%count][channel]-keys[i][channel])*(u-int(u));
+        }
+    };
+    MotionKeys locomotion[3][3]{};
+    struct CameraTrack {
+        static constexpr int count=81;
+        float keys[count][4]{};
+        float seconds=0;
+        float at(float time,int axis) const {
+            if(seconds<=0)return 0;
+            float u=ViewMotion::clamp(time/seconds,0,1)*(count-1);
+            int i=std::min(int(u),count-2);
+            return keys[i][axis]+(keys[i+1][axis]-keys[i][axis])*(u-i);
+        }
+    };
+    CameraTrack cameraTracks[8]{};
+    void cacheCamera(const Archives& A);
+    void updateCamera(ViewMotion& motion,float dt);
+    void cacheLocomotion(const Archives& A);
+    void updateSway(ViewMotion& motion,float amount);
+    void swayAxes(float* right,float* forward,float* up) const;
     float bob[3] = {0, 0, 0};               // покачивание оружия при ходьбе/приземлении (вправо, вперёд, вверх)
     std::string status;
     // устройство с показателями (data/items/hud/hud): матрицы панелей, разметка -> clip
@@ -512,6 +612,11 @@ private:
     void stepGorilla(Level& lvl, Enemy& e, float dt);
     void detachGorilla(Enemy& e, uint8_t part);
     void loadConcreteMixer(SkinnedModel& model);
+    void extendRoster();
+    int extraEnemy(const std::string& chain) const;
+    bool loadExtra(int id);
+    size_t baseRoster=0;
+    int pendingDrones=0;float droneOrigin[3]{};
     void updateConcreteMixer(Enemy& e, const Collision& col, const float* player, float distance, float dt);
     void startRagdoll(Enemy& e);          // смерть: тело становится рэгдоллом и отлетает от удара
     void bombBoom(Level& lvl, Enemy& e);  // взрыв мины (remains_bomb.nut)
@@ -564,6 +669,7 @@ private:
     struct Pickup { PickupInfo info; bool active = false; float ttl = -1; };
     std::vector<Pickup> pickups;
     SkinRenderer rend;
+    std::unique_ptr<SkinnedModel> rotorSkin;
     SkinnedModel guns[2];
     bool gunsOk[2] = {false, false};
     int elecVoice = 0;

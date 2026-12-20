@@ -13,6 +13,9 @@
 class Menu;
 
 struct HudState {
+    struct Contact {float right,front,d;bool xp;};
+    Contact radar[16]{};
+    int radarCount=0;
     float health = 100, healthMax = 100, shield = 0, shieldMax = 75, hurt = 0, hitMark = 0;
     float energy = 1;        // доля боезапаса текущего оружия 0..1
     float sprint = 1;        // запас бега 0..1

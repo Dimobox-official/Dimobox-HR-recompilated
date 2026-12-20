@@ -126,7 +126,7 @@ internal static partial class Setup
         {
             string level=Path.Combine(Root,"pc_arch_level2.bin");
             string[] maps={"gm_construct","gm_flatgrass"};
-            var signature=new StringBuilder("redux-map-060-2\n");
+            var signature=new StringBuilder("redux-map-065-3\n");
             foreach(string map in maps) {
                 string path=Path.Combine(Root,"pc_arch_dimobox_"+map+".bin");
                 if(!Exists(path,false)) return;
@@ -186,8 +186,14 @@ internal static partial class Setup
             if(gm!=null)foreach(var map in new[]{"gm_construct","gm_flatgrass"})
                 if(!File.Exists(Path.Combine(Root,"pc_arch_dimobox_"+map+".bin")) &&
                    File.Exists(Path.Combine(gm,@"garrysmod\maps",map+".bsp"))) missing.Add(map);
+            string tools=Path.Combine(Root,"pc_arch_dimobox_gmtools.bin");
+            bool needTools=gm!=null && !File.Exists(tools);
             bool needModels=gm!=null && !File.Exists(models);
-            if(needHL || needModels || missing.Count!=0)Unpack();
+            if(needHL || needModels || needTools || missing.Count!=0)Unpack();
+            if(needTools) Make("Garry’s Mod • физган и тулган",tools,delegate(string output){
+                Run("node.exe",@"HRMOD_port\pc\tools\source_models.mjs",Path.Combine(gm,"sourceengine"),
+                    Path.Combine(gm,"garrysmod"),output,"--tools");
+            });
             if(needHL) {
                 Make("Half-Life 2 • оружие, анимация и звук",views,delegate(string output){
                     string work=Path.Combine(job,"models");

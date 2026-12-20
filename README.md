@@ -4,30 +4,33 @@
 
 | Что запустить | Скачать | Как начать |
 | --- | --- | --- |
-| **ПК** · мод для оригинальной игры | [Windows x64 · 0.6.4](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.4/Dimobox-HR-Mods-0.6.4-Windows-x64.zip) | Распакуй рядом с `hr.x64.exe` и открой `Dimobox-HR-Mods.exe` |
-| **VR** · Quest Touch и OpenXR | [Тот же ZIP · 0.6.4](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.4/Dimobox-HR-Mods-0.6.4-Windows-x64.zip) | Включи Quest Link или SteamVR с OpenXR и запусти `Start-HR-Mods-VR.bat` |
+| **ПК** · мод для оригинальной игры | [Windows x64 · 0.6.6](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.6/Dimobox-HR-Mods-0.6.6-Windows-x64.zip) | Распакуй рядом с `hr.x64.exe` и открой `Dimobox-HR-Mods.exe` |
+| **VR** · Quest Touch и OpenXR | [Тот же ZIP · 0.6.6](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.6/Dimobox-HR-Mods-0.6.6-Windows-x64.zip) | Включи Quest Link или SteamVR с OpenXR и запусти `Start-HR-Mods-VR.bat` |
 | **Android** · Recompilated | [APK · ARM64 · 1.3.12](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/v1.3.12/HardReset-ARM64-1.3.12.apk) | [Как импортировать EXE и архивы Steam 1.1.3.0](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/v1.3.12) |
-| **Android** · Dimobox Engine | [APK · ARM64 · Beta 42](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta42-android/DimoboxHRRedux_beta42_arm64_debug.apk) | Установи APK и выбери папку с архивами игры |
+| **Android** · Dimobox Engine | [APK · ARM64 · Beta 44](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta44-android/DimoboxHRRedux_beta44_arm64_debug.apk) | Установи APK и выбери папку с архивами игры |
+| **ПК** · Dimobox Engine | [Windows x64 · Beta 44](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta44-android/DimoboxHRRedux_PC_beta44.zip) | Распакуй архив и открой `DimoboxHRRedux.exe` |
 
 **[Как написать свой мод с ИИ](MODDING-RU.md)** · [Пример оружия для ПК и VR](examples/TwinShot.nut) · [Пример пакета Android](examples/hr_status)
 
 ## ПК и VR
 
-Мод использует установленную **Steam-версию** Hard Reset Redux. Оставь Steam запущенным. GOG в 0.6.4 не поддерживается. Для ПК и VR достаточно один раз распаковать общий архив.
+Мод использует установленную **Steam-версию** Hard Reset Redux. Оставь Steam запущенным. GOG в 0.6.6 не поддерживается. Для ПК и VR достаточно один раз распаковать общий архив.
 
 - **F3** открывает «Моды». Можно включить песочницу, оружие Half-Life 2 и свои скрипты. Настройки ПК и VR раздельные.
 - **F4** открывает «Карты». Выбери песочницу на Dimobox Engine или попробуй экспериментальный режим на движке Redux. Для импорта карт нужны локальные файлы Garry’s Mod. Оружие использует совместимые ресурсы Half-Life 2 или Garry’s Mod.
-- В 0.6.4 L3 открывает спавн-меню поверх стереосцены. В бою прицел заменён лазером от оружия. Вступление идёт в режиме кинотеатра. У терминала Y открывает HUD улучшений.
+- L3 открывает спавн-меню поверх стереосцены. В бою прицел заменён лазером от оружия. Вступление идёт в режиме кинотеатра. У терминала Y открывает HUD улучшений. На запястье появились отдельные метки врагов и опыта.
 
-[Релиз 0.6.4](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/original-mods-v0.6.4) · [Управление и установка](Dimobox-HR-Mods/HRVR_Original/MODS-RU.md) · [Исходники мода](Dimobox-HR-Mods) · [Сборка](Dimobox-HR-Mods/HRVR_Original/BUILD-RU.md)
+[Релиз 0.6.6](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/original-mods-v0.6.6) · [Управление и установка](Dimobox-HR-Mods/HRVR_Original/MODS-RU.md) · [Исходники мода](Dimobox-HR-Mods) · [Сборка](Dimobox-HR-Mods/HRVR_Original/BUILD-RU.md)
 
-## Dimobox Engine · Beta 42
+## Dimobox Engine · Beta 44
 
-В песочнице появились джип, дождь, снег и гроза. Исправлена ориентация багги и аэролодки. Во время грозы есть вспышки. Обычный дождь можно включить отдельно.
+В терминале появились 14 покупок для костюма, включая радар врагов и опыта. В песочнице доступны 36 вариантов противников и боссов. Обновлены спринт, звуки и эффекты рывков.
 
-[Android ARM64](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta42-android/DimoboxHRRedux_beta42_arm64_debug.apk) · [Windows x64](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta42-android/DimoboxHRRedux_PC_beta42.zip) · [Windows x86](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta42-android/DimoboxHRRedux_x86_beta42.zip) · [Ubuntu 24.04](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta42-android/DimoboxHRRedux-ubuntu-24.04_beta42.tar.gz) · [macOS 15](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta42-android/DimoboxHRRedux-macos-15_beta42.tar.gz)
+[Android ARM64](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta44-android/DimoboxHRRedux_beta44_arm64_debug.apk) · [Windows x64](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta44-android/DimoboxHRRedux_PC_beta44.zip) · [Релиз и контрольные суммы](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/beta44-android)
 
-[Релиз Beta 42 и контрольные суммы](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/beta42-android) · [Что изменилось](Dimobox-Engine/BETA42.md) · [Исходники и сборка](Dimobox-Engine) · [Лицензия движка](Dimobox-Engine/LICENSE) · [Сторонние компоненты](Dimobox-Engine/THIRD-PARTY-NOTICES.md)
+[Управление и изменения](Dimobox-Engine/BETA44.md) · [Исходники и сборка](Dimobox-Engine) · [Лицензия движка](Dimobox-Engine/LICENSE) · [Сторонние компоненты](Dimobox-Engine/THIRD-PARTY-NOTICES.md)
+
+[Предыдущая Beta 42 для Windows x86, Ubuntu и macOS](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/beta42-android)
 
 ## Recompilated · Android ARM64
 

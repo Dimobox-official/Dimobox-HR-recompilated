@@ -49,6 +49,7 @@ void Controls::startMods(ID3D11Device* device,bool isFlat,bool hasModels) {
     if(!modsEnabled) { vrLog("Mods UI failed");return; }
     options.assetsHL2=hasModels;
     options.assetsMaps=mods::maps();
+    options.range=mods::rangeAvailable();
     options.hl2=hasModels && mods::option(flat,L"HL2");
     options.sandbox=mods::option(flat,L"Sandbox");
     options.reduxMaps=GetFileAttributesW(L"data\\levels\\gm_flatgrass\\gm_flatgrass.metabin")!=INVALID_FILE_ATTRIBUTES &&
@@ -94,10 +95,19 @@ void Controls::sandboxCommand(int command){
 }
 void Controls::drawMods(reshade::api::effect_runtime* rt,ID3D11Texture2D* color,HWND hwnd,ID3D11Texture2D* spawnSurface){
     if(!modsEnabled)return;
+    options.cheats=feedback.cheats;
     options.reduxActive=script && playing && options.sandbox && feedback.reduxMap!=0;
     if(!mainMenu()){
         menu.draw(rt,color,false,!flat,options,spawnSurface);
-        if(options.reduxActive && options.spawn)sandboxCommand(options.spawn);
+        if(options.reduxActive && options.spawn){
+            if(flat && (options.spawn==8 || options.spawn==9)){
+                selectedTool=options.spawn-7;
+                motion.hl2=0;
+            }else{
+                if(options.spawn==22 || (options.spawn>=17 && options.spawn<=19))selectedTool=0;
+                sandboxCommand(options.spawn);
+            }
+        }
         options.spawn=0;
         return;
     }
@@ -118,7 +128,7 @@ void Controls::drawMods(reshade::api::effect_runtime* rt,ID3D11Texture2D* color,
             sandboxCommand(map<=4?map-2:map+10);
             return;
         }
-        bool sent=mainMenu() && options.sandbox && mods::requestMap(hwnd,map);
+        bool sent=mainMenu() && options.sandbox && mods::requestMap(hwnd,map==7?3:map);
         vrLog("Map request %d sent=%d",map,sent);
     }
 }
@@ -146,21 +156,25 @@ void Controls::stepFlat(bool focused,Actions& actions,reshade::api::effect_runti
     if(!live && !menu.open())motion.hl2=0;
     for(int id=1;id<catalog.count();id++){
         bool down=key(customKeys[id]);
-        if(live && down && !previousCustom[id]) motion.hl2=id;
+        if(live && down && !previousCustom[id]) {motion.hl2=id;selectedTool=0;}
         previousCustom[id]=down;
     }
-    if(!menu.open() && (key('1')||key('2')))motion.hl2=0;
-    motion.hl2Buttons=live && motion.hl2 && !menu.swallowingClick()
+    if(!menu.open() && (key('1')||key('2'))){motion.hl2=0;selectedTool=0;}
+    if(!options.sandbox || !feedback.reduxMap || driving())selectedTool=0;
+    const bool usingTool=selectedTool && !(feedback.cheats&1) && focused && playing && script && !menu.open();
+    motion.info.sandboxTool=usingTool?selectedTool:0;
+    if(usingTool){active=true;motion.hl2=0;}
+    motion.hl2Buttons=(usingTool || (live && motion.hl2)) && !menu.swallowingClick()
         ?int(key(VK_LBUTTON))+2*key(VK_RBUTTON)+4*key('R'):0;
     auto& i=motion.info;
-    if(!live)i.hl2Weapon=0;
+    if(!live || usingTool)i.hl2Weapon=0;
     i.shotAge=std::min(10.f,i.shotAge+dt);
     const float moving=(key('W')||key('A')||key('S')||key('D'))?(key(VK_SHIFT)?1.f:.65f):0.f;
     i.hl2Speed+=(moving-i.hl2Speed)*std::min(1.f,9.f*dt);
     i.hudTimeMs=now;i.english=settings.english;
     // Keep the handshake alive in menus, but let Redux own all native input.
-    if(motion.hl2 || enabled || now-lastPublish>=40){
-        publish(live && motion.hl2,0,false,{0,0,-1});
+    if(usingTool || motion.hl2 || enabled || now-lastPublish>=40){
+        publish(usingTool || (live && motion.hl2),0,false,{0,0,-1});
         lastPublish=now;
     }
 }
@@ -250,7 +264,7 @@ void Controls::sampleAck(ULONGLONG now,Actions& actions) {
                     motion.reduxAction=0;
                 }
                 if(next.reduxMap!=feedback.reduxMap){
-                    options.catalog.clear();
+                    options.catalog.clear();selectedTool=0;
                     vrLog("Redux arena=%d",next.reduxMap);
                 }
                 if(next.reduxMap && next.reduxCount && int(options.catalog.size())!=next.reduxCount)

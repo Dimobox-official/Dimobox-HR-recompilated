@@ -6,6 +6,7 @@
 #include "katana.hpp"
 #include "firearms.hpp"
 #include "hl2_models.hpp"
+#include "sandbox_tools.h"
 #include "port_wheel.hpp"
 #include "wrist_hud.hpp"
 #include <d3dcompiler.h>
@@ -417,6 +418,17 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
         piece(s.parts,info.menuBeamStart+menuHalf,crossbar*.0016f,
               tracking::cross(crossbar,axis)*.0016f,menuHalf,cyan);
     }
+    if(info.flat && info.sandboxTool && !s.hl2.hasTool(info.sandboxTool)){
+        const Color paint[]={steel,amber,rubber,cyan};
+        const float phase=float(info.hudTimeMs%60000)*.009f;
+        const V origin={.131f+.005f*info.hl2Speed*std::sin(phase),-.083f+.004f*info.hl2Speed*std::cos(2*phase),-.399f};
+        for(bool hands:{false,true})sandboxToolShape(info.sandboxTool==1,hands,
+            [&](float x,float y,float z,float w,float l,float h,int material,float angle){
+                float c=std::cos(angle),sn=std::sin(angle);
+                piece(s.parts,origin+V{x,z,-y},V{c,sn,0}*(w*.5f),V{0,0,-1}*(l*.5f),
+                      V{-sn,c,0}*(h*.5f),paint[material]);
+            });
+    }
     bool visible[2]{};
     const bool gun=info.slot==1||info.slot==2;
     const int display=gun && info.mainHand==0?1:0;
@@ -446,7 +458,7 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
             holster(s.parts,f.head,info.nearSlot[h],info.hipDrop);
     }
     if(s.parts.empty() && !visible[0] && !visible[1] && !info.wheel && !info.terminal &&
-       !info.achievementIndex && !info.hl2Weapon && !info.arsenal) return true;
+       !info.achievementIndex && !info.hl2Weapon && !info.sandboxTool && !info.arsenal) return true;
     if(s.parts.size()>maxParts) return false;
     const auto& pose=f.eye[eye];
     const auto& a=f.fov[eye];
@@ -486,7 +498,7 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
     if(!s.parts.empty()) ctx->DrawInstanced(s.vertexCount,UINT(s.parts.size()),0,0);
     const bool srgb=fmt==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || fmt==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
     if(s.heroReady) for(int h=0;h<2;++h) if(visible[h]) s.hero.draw(ctx,f,h,info,srgb);
-    if(info.hl2Weapon && s.hl2Ready) s.hl2.draw(ctx,f,info,srgb);
+    if((info.hl2Weapon && s.hl2Ready) || s.hl2.hasTool(info.sandboxTool)) s.hl2.draw(ctx,f,info,srgb);
     if(!info.hl2Weapon && s.bladeReady && info.drawBlade && info.slot==3) s.katana.draw(ctx,f,info,srgb);
     if(!info.hl2Weapon && s.gunReady && info.drawGun && gun) s.guns.draw(ctx,f,info,srgb);
     if(!info.flat && s.hudReady && info.health>=0) s.hud.draw(ctx,f,eye,info,srgb);

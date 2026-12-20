@@ -9,7 +9,7 @@ console.log(cwd)
 const x86=process.env.HR_TEST_X86==='1'
 const pack=x86?'DimoboxHRRedux_x86':'DimoboxHRRedux_PC'
 for(const name of x86 ? ['DimoboxHRRedux.exe','assets'] : ['DimoboxHRRedux.exe','openxr_loader.dll','assets'])
- cpSync('../release_beta42/'+pack+'/'+name,cwd+'/'+name,{recursive:true})
+ cpSync('../release_beta44/'+pack+'/'+name,cwd+'/'+name,{recursive:true})
 const maps=process.argv.slice(2)
 if(!maps.length) maps.push('mid1','level2','dlc1_junkyard','level11','dlc1_crusher','dlc1_boss_arena','low3','low3b','low4','mid3','dlc1_factory','dlc1_factory_inside','dlc0_hall_surv','dlc0_pad_surv','dlc1_boss_arena_surv','dlc1_factory_inside_surv')
 const results=[]
@@ -39,6 +39,7 @@ for(const [i,map] of maps.entries()){
    result.ok=result.ok&&result.circuits==='circuit test: motors=7 gates=7 fields=4 rays=12 wires=2 faults=0'
  }
  if(process.env.HR_TEST_UI==='terminal'&&map==='level2'){
+   result.ok&&=s.includes('terminal suit: page=1 mask=7 xp=0')
    result.screen=s.match(/^terminal pick:.+$/m)?.[0]
    result.ok=result.ok&&result.screen?.includes('center=1 mapped=1')&&s.includes('clips=7/7')&&s.includes('anim=option_3')&&s.includes('terminal mesh: 560 triangles')
  }
@@ -46,6 +47,10 @@ for(const [i,map] of maps.entries()){
    result.ok=result.ok&&s.includes('cln2=1 mech=1')
  }
  const ui=process.env.HR_TEST_UI
+ if(ui==='motion'){
+   result.motion=s.match(/^motion test:.+$/gm)||[]
+   result.ok&&=s.includes('footsteps/dash variants=3')&&result.motion.length===4&&result.motion.every(x=>x.endsWith('ok=1'))
+ }
  if(ui==='drive'){
    result.drive=s.match(/^drive test: vehicle=.+$/gm)||[]
    result.ok&&=s.includes('drive test: passed=3/3')&&result.drive.length===3&&result.drive.every(x=>x.endsWith('ok=1'))
@@ -71,10 +76,24 @@ for(const [i,map] of maps.entries()){
    if(map==='dlc1_factory_inside')result.ok&&=s.includes('press test: closed=6 open=6 robot=1 player=1 god=1 faults=0')
    if(map==='dlc1_junkyard')result.ok&&=s.includes('wagon test: lift')
  }
+ if(ui==='battle' && map==='dm_sandbox'){
+   result.ok&&=s.includes('suit test: installed=14 radar=2 ok=1')
+   result.insects=s.match(/^insect test:.+$/gm)||[]
+   result.ok&&=result.insects.length===5&&result.insects.every(x=>x.endsWith('ok=1'))
+   result.battles=s.match(/^battle sandbox:.+$/gm)||[]
+   result.ok&&=result.battles.length===3&&result.battles.every(x=>/phases=7 shots=[1-9]\d* peak=\d+ killed=1/.test(x))
+ }
+ if(ui==='battle' && map==='dlc1_boss_arena'){
+   result.battle=s.match(/^battle jet:.+$/m)?.[0]
+   result.ok&&=/closed=1 wave1=[1-9]\d* wave2=[1-9]\d* boss=1 exit=1/.test(result.battle)
+ }
  if(ui==='sandbox'){
+   if(process.env.HR_ANIM_AUDIT)result.ok&&=s.includes('player library: 262/262 sampled, bones=73')&&s.includes('player preview: active=1 third=1')&&s.includes('sway camera: 8/8')
+   if(process.env.HR_ROSTER_AUDIT)result.ok&&=s.includes('combat catalogue: 36/36')
    result.sandbox=s.match(/^sandbox test:.+$/m)?.[0]
    result.ok&&=/grab=1 fixed=1 remove=1 vehicle=1 left=1 view=[01] rain=1 unlock=1/.test(result.sandbox)
    if(process.env.HR_TEST_LOCAL_ASSETS==='1')result.ok&&=result.sandbox.includes('view=1')
+   result.ok&&=s.includes('sandbox touch: released=1')&&s.includes('sandbox notarget: active=1 chasing=0')&&s.includes('sandbox cheats: flight=1 restored=1')
    result.spawn=s.match(/^sandbox spawn:.+$/m)?.[0]
    result.ok&&=result.spawn==='sandbox spawn: robots=6 pickups=3 god=1 ammo=1 off=1'&&s.includes('sandbox target: rgba8=1')
  }

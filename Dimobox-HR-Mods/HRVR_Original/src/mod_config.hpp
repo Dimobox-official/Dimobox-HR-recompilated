@@ -30,6 +30,10 @@ inline std::vector<std::pair<std::wstring,bool>> scripts(bool flat){
 inline std::wstring mapEvent(unsigned pid,int which){
     return L"Local\\Dimobox.Mods.Map."+std::to_wstring(pid)+L"."+std::to_wstring(which);
 }
+inline bool rangeAvailable(){
+    return GetFileAttributesW(L"Sandbox\\Dimobox-Sandbox.exe")!=INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesW(L"Sandbox\\assets\\sandbox\\pc_arch_dimobox_sandbox.bin")!=INVALID_FILE_ATTRIBUTES;
+}
 inline bool maps(){
     for(const auto path:{L"Sandbox\\Dimobox-Sandbox.exe",L"..\\..\\pc_arch_dimobox_gm_flatgrass.bin",
         L"..\\..\\pc_arch_dimobox_gm_construct.bin",L"..\\..\\pc_arch_dimobox_models.bin"})
@@ -37,7 +41,7 @@ inline bool maps(){
     return true;
 }
 inline bool requestMap(HWND hwnd,int map){
-    if(map<1 || map>2 || !maps())return false;
+    if(map<1 || map>3 || (map==3?!rangeAvailable():!maps()))return false;
     auto h=OpenEventW(EVENT_MODIFY_STATE,FALSE,mapEvent(GetCurrentProcessId(),map).c_str());
     if(!h)return false;
     bool ok=SetEvent(h) && PostMessageW(hwnd,WM_CLOSE,0,0);

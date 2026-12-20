@@ -112,7 +112,7 @@ export function rgbaDds(w,h,pixels) {
 
 // PC VTF 7.x, first animation frame. Keep DXT blocks intact, using a stored
 // mip rather than resampling on the CPU. Engine generates its own mip chain.
-export function vtfToDds(b,maxSide=1024) {
+export function vtfToDds(b,maxSide=1024,keepMips=false) {
   const u=i=>b.readUInt32LE(i),s=i=>b.readUInt16LE(i)
   check(b.length>=64&&u(0)===0x00465456&&u(4)===7&&u(8)<=5,'Unsupported VTF')
   const w=s(16),h=s(18),frames=s(24),fmt=u(52),mips=b[56],header=u(12)
@@ -126,15 +126,23 @@ export function vtfToDds(b,maxSide=1024) {
     check(pos>=header,'Missing VTF image data')
   }
   let level
+  const levels=[]
   for(let i=mips-1;i>=0;i--){
     const x=Math.max(1,w>>i),y=Math.max(1,h>>i),n=bytes(x,y,fmt)
     check(pos+n*frames<=b.length,'Truncated VTF')
-    if(!level||Math.max(x,y)<=maxSide)level={x,y,d:b.subarray(pos,pos+n)}
+    if(!level||Math.max(x,y)<=maxSide){level={x,y,d:b.subarray(pos,pos+n)};levels.push(level.d)}
     pos+=n*frames
   }
   const {x,y,d}=level
   check(x*y<=16*1024*1024,'VTF has no suitable mip')
-  if(block.has(fmt))return dds(x,y,d,block.get(fmt))
+  if(block.has(fmt)){
+    const tex=dds(x,y,d,block.get(fmt))
+    if(!keepMips||levels.length<2)return tex
+    tex.writeUInt32LE(tex.readUInt32LE(8)|0x20000,8)
+    tex.writeUInt32LE(levels.length,28)
+    tex.writeUInt32LE(0x401008,108)
+    return Buffer.concat([tex,...levels.slice(0,-1).reverse()])
+  }
   const channels=layout.get(fmt)
   const indices=[...'BGRA'].map(c=>channels.includes(c)?channels.indexOf(c):c==='A'?-1:channels.indexOf('I'))
   const pixels=Buffer.alloc(x*y*4)

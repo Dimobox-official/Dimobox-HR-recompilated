@@ -29,7 +29,35 @@ static void sbBlock(std::vector<float>& data,float x,float y,float z,float w,flo
         v[6]=(material+.5f)*.25f;v[7]=.5f;data.insert(data.end(),v,v+8);
     }
 }
+#include "sandbox_tools.h"
+static void sbToolGeometry(std::vector<float>& data,bool phys,bool hands){
+    sandboxToolShape(phys,hands,[&](float x,float y,float z,float w,float l,float h,int material,float angle){
+        const auto start=data.size();
+        // Chamfered sections and end caps, sharp normals at each bevel.
+        const float u=w*.5f,v=h*.5f,t=l*.5f;
+        const float b=std::min(.009f,std::min(w,h)*.23f);
+        const float ring[][2]={{-u+b,-v},{u-b,-v},{u,-v+b},{u,v-b},{u-b,v},{-u+b,v},{-u,v-b},{-u,-v+b}};
+        auto push=[&](int i,float side,float nx,float ny,float nz){
+            data.insert(data.end(),{i<0?0:ring[i][0],side*t,i<0?0:ring[i][1],nx,ny,nz,(material+.5f)*.25f,.5f});
+        };
+        for(int i=0;i<8;i++){
+            int j=(i+1)%8;
+            float dx=ring[j][0]-ring[i][0],dz=ring[j][1]-ring[i][1],len=hypotf(dx,dz);
+            for(int idx:{0,1,3,3,2,0})push((idx&1)?j:i,(idx&2)?1.f:-1.f,dz/len,0,-dx/len);
+            for(int side:{-1,1})for(int idx:{-1,i,j})push(idx,float(side),0,float(side),0);
+        }
+        float c=cosf(angle),s=sinf(angle);
+        for(size_t i=start;i<data.size();i+=8){
+            for(int j:{0,3}){
+                float a=data[i+j],b=data[i+j+2];
+                data[i+j]=a*c-b*s;data[i+j+2]=a*s+b*c;
+            }
+            data[i]+=x;data[i+1]+=y;data[i+2]+=z;
+        }
+    });
+}
 static void sbBuiltIn(int id,std::vector<float>& data){
+    if(id==Sandbox::Phys||id==Sandbox::Tool){sbToolGeometry(data,id==Sandbox::Phys,false);return;}
     if(id==Sandbox::Car||id==Sandbox::Boat){
         sbBlock(data,0,0,.33f,1.64f,3.54f,.34f,0);
         sbBlock(data,0,1.07f,.63f,1.42f,1.2f,.25f,1);
@@ -64,7 +92,7 @@ static bool sbReadMesh(std::vector<uint8_t>& b,std::vector<std::vector<float>>& 
         memcpy(v.data(),b.data()+off,n*32);off+=n*32;
         for(float f:v)if(!std::isfinite(f)||fabsf(f)>100000.f)return false;
         auto& img=images.emplace_back();
-        if(len&&!decodeDDS(std::vector<uint8_t>(b.begin()+off,b.begin()+off+len),img,512))img={};
+        if(len&&!decodeDDS(std::vector<uint8_t>(b.begin()+off,b.begin()+off+len),img,1024))img={};
         off+=len;
     }
     return b.size()==off;
@@ -80,7 +108,11 @@ bool Sandbox::loadModel(App& a,int i){
         std::vector<std::vector<float>> data;std::vector<Image> images;
         const std::string path="data/dimobox/"+(i>=Catalog?"props/"+std::to_string(i-Catalog):std::string(names[i]))+".dms";
         const bool extra=propPack&&propPack->read(path,b);
-        mesh.local=(extra||(i<Catalog&&a.A.read(path,b)))&&sbReadMesh(b,data,images);
+        const bool tool=i==Phys||i==Tool;
+        mesh.local=tool ? (a.A.read(std::string("data/dimobox/gmod/")+names[i]+".dms",b) &&
+                sbReadMesh(b,data,images) && data.size()==(i==Phys?2u:5u) &&
+                std::all_of(images.begin(),images.end(),[](auto& img){return img.w>0;})) :
+                (extra||(i<Catalog&&a.A.read(path,b)))&&sbReadMesh(b,data,images);
         if(!mesh.local&&i==Gravity){
             data.clear();images.clear();
             mesh.local=a.A.read("data/dimobox/phys.dms",b)&&sbReadMesh(b,data,images);
@@ -93,7 +125,7 @@ bool Sandbox::loadModel(App& a,int i){
         }
         float lo[3]={1e6f,1e6f,1e6f},hi[3]={-1e6f,-1e6f,-1e6f};
         for(auto& v:data)for(size_t n=0;n<v.size();n+=8){
-            if(mesh.local){
+            if(mesh.local && !tool){
                 for(int k=0;k<3;k++)v[n+k]*=.0254f;
                 // Source vehicles face -Y (the airboat fan and rudders are at +Y).
                 // Turn the asset and its normals together, keeping the driving axis +Y.
@@ -103,6 +135,19 @@ bool Sandbox::loadModel(App& a,int i){
         }
         float pivot[]={(lo[0]+hi[0])*.5f,(lo[1]+hi[1])*.5f,lo[2]};
         if(i<Crate){pivot[1]=lo[1]+(hi[1]-lo[1])*.15f;pivot[2]=(lo[2]+hi[2])*.5f;}
+        if(i==Phys||i==Tool){
+            pivot[0]=pivot[1]=pivot[2]=0;
+            if(mesh.local){
+                // Final material in each imported viewmodel is the matched first-person sleeve.
+                const auto& arm=data.back();
+                sbUpload(toolHands[i],arm.data(),int(arm.size()/8),&images.back());
+                data.pop_back();images.pop_back();
+            }else{
+                std::vector<float> fingers;sbToolGeometry(fingers,i==Phys,true);
+                sbUpload(toolHands[i],fingers.data(),int(fingers.size()/8),nullptr);
+            }
+            LOGI("sandbox tool %s: %s",names[i],mesh.local?"GMod with hands":"built-in");
+        }
         for(int k=0;k<3;k++){mesh.lo[k]=lo[k]-pivot[k];mesh.hi[k]=hi[k]-pivot[k];}
         for(size_t j=0;j<data.size();++j){
             auto& v=data[j];
@@ -140,7 +185,7 @@ uniform mat4 vp,model;out vec3 N,P;out vec2 tex;
 void main(){P=(model*vec4(p,1.)).xyz;N=mat3(model)*normal;tex=uv;gl_Position=vp*vec4(P,1.);})";
     auto fs=std::string(R"(#version 300 es
 precision highp float;in vec3 N,P;in vec2 tex;out vec4 color;
-uniform vec3 uCam;uniform float uHasN,metal,glow;uniform sampler2D albedo;
+uniform vec3 uCam;uniform float uHasN,metal,glow,toolSurface;uniform sampler2D albedo;
 )")+HR_LIGHT_GLSL+R"(
 void main(){
     vec3 n=normalize(N);gView=normalize(uCam-P);vec3 r=reflect(-gView,n);
@@ -150,6 +195,14 @@ void main(){
     gEnv=metal*s*(.105+rim*.45);gSpecK=.045+.095*metal;gSpecP=40.;
     vec3 diffuse=texture(albedo,tex).rgb;
     gEmis=vec3(.02,.59,1.)*glow*(.25+rim);
+    if(toolSurface>.5){
+        float channel=floor(tex.x*4.);
+        float fresnel=pow(1.-clamp(dot(n,gView),0.,1.),2.);
+        float spec=pow(max(0.,dot(r,normalize(vec3(-.25,.25,1.)))),12.);
+        diffuse=channel<.5?vec3(.195,.265,.315):channel<1.5?vec3(.74,.313,.088):vec3(.065,.085,.112);
+        gEmis+=vec3(.42,.58,.67)*(fresnel*.14+spec*.24);
+        if(channel>2.5)gEmis+=vec3(.04,.77,1.);
+    }
     color=vec4(hrLight(diffuse,n,P),1.);
 })";
     program=compileProgram(vs,fs.c_str());
@@ -183,6 +236,7 @@ void Sandbox::drawModel(App& a,int id,const float* m,const float* vp,const float
     glUniform3fv(glGetUniformLocation(program,"uCam"),1,eye);
     glUniform1f(glGetUniformLocation(program,"uHasN"),1);
     glUniform1f(glGetUniformLocation(program,"glow"),glow);
+    glUniform1f(glGetUniformLocation(program,"toolSurface"),(id==Phys||id==Tool||id<0)&&!models[id<0?-1-id:id].local?1.f:0.f);
     glUniform1f(glGetUniformLocation(program,"metal"),reflect&&(id<Crate||vehicle(id)||id==Drum)?1.f:.05f);
     a.level->applyArea(lights,nullptr);a.level->applyLightsAt(lights,m+12,1.6f);
     glActiveTexture(GL_TEXTURE0);
@@ -190,6 +244,7 @@ void Sandbox::drawModel(App& a,int id,const float* m,const float* vp,const float
         glBindTexture(GL_TEXTURE_2D,p.tex);glBindVertexArray(p.vao);glDrawArrays(GL_TRIANGLES,0,p.n);
     };
     if(id==Count){draw(beamPart);return;}
+    if(id==-1||id==-2){draw(toolHands[-1-id]);return;}
     auto& mesh=models[id];
     if(id!=Jeep||mesh.local||!prop||mesh.parts.size()!=5){
         for(auto& p:mesh.parts)draw(p);
@@ -214,7 +269,7 @@ void Sandbox::render(App& a,const float* vp,const float* eye,const float* fwd,co
         auto& p=props[i];float m[16];matrix(p,m);
         drawModel(a,p.type,m,vp,eye,held==i?.55f:p.fixed?.12f:0,&p);
     }
-    if(item>=0&&ride<0&&(!a.fly||third)&&(!a.game.vr||vrGrip)&&(!a.game.hasAvatarViewModel()||third||vrGrip)){
+    if(!a.game.playerAnimations.active()&&item>=0&&ride<0&&(!a.fly||third)&&(!a.game.vr||vrGrip)&&(!a.game.hasAvatarViewModel()||third||vrGrip)){
         float m[16]={};
         if(vrGrip)memcpy(m,vrGrip,64);
         else if(third)memcpy(m,a.game.avatarHand,64);
@@ -222,9 +277,15 @@ void Sandbox::render(App& a,const float* vp,const float* eye,const float* fwd,co
             m[0]=sinf(a.yaw);m[1]=-cosf(a.yaw);
             memcpy(m+4,fwd,12);m[8]=-fwd[2]*cosf(a.yaw);m[9]=-fwd[2]*sinf(a.yaw);m[10]=cosf(a.pitch);m[15]=1;
             for(int k=0;k<3;k++)m[12+k]=eye[k]+m[k]*(.16f+a.game.bob[0])+fwd[k]*(.285f+a.game.bob[1])-m[k+8]*(.128f-a.game.bob[2]);
+            a.game.swayAxes(m,m+4,m+8);
             glDepthRangef(0.f,.09f);
         }
-        drawModel(a,item,m,vp,eye,item==Phys?.27f:0);
+        if((item==Phys||item==Tool)&&!third&&!vrGrip){
+            for(int k=0;k<3;k++)m[12+k]+=item==Phys ? fwd[k]*.042f+m[k]*.015f-m[k+8]*.012f
+                                                          : fwd[k]*.105f-m[k]*.024f+m[k+8]*.047f;
+            drawModel(a,-1-item,m,vp,eye,0);
+        }
+        drawModel(a,item,m,vp,eye,item==Phys&&beam?.19f:0);
         glDepthRangef(0.f,1.f);
         if(beam){
             for(int k=0;k<3;k++){

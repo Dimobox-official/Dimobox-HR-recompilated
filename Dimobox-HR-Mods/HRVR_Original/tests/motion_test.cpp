@@ -219,6 +219,11 @@ int main() {
     std::string base="52 1 4 2 0 3 62 81 140 0 3 0 0 0 1 480 0 0 0 375 0 0 0 0 0 0 0 0 -1 0 0 0 0 0";
     assert(feedback.read((base+" 16 851 1 1476 2").c_str()) && feedback.reduxMap==16 && feedback.reduxId==851 && feedback.reduxCount==1476 && feedback.vehicle==2);
     assert(feedback.read((base+" 16 851 2 1476 0 1234 4").c_str()) && feedback.laserCm==1234 && feedback.reduxReason==4);
+    const auto radarBase=base+" 16 851 1 1476 0 0 0 0 0 0 3 R ";
+    assert(feedback.read((radarBase+"2 100 40402").c_str()) && feedback.radarCount==2 && feedback.radar[1]==40402);
+    for(auto invalid:{"17","1 -1","2 43","1 80802","0 extra"})assert(!feedback.read((radarBase+invalid).c_str()));
+    assert(feedback.read((base+" 16 851 1 1476 0 0 0 0 0 0 3").c_str()) && feedback.cheats==3);
+    assert(!feedback.read((base+" 16 851 1 1476 0 0 0 0 0 0 4").c_str()));
     for(auto invalid:{" 16 851 1"," 17 1 1 1 0"," 2 -1 0 2 0"," 2 1 1 9000 0"," 1 1 1 9 2 x"," 1 1 1 9 3"})
         assert(!feedback.read((base+invalid).c_str()));
     assert(arsenalSector(0,0,7)==7);

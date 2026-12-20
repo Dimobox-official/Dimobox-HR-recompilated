@@ -14,11 +14,15 @@ function checkTexture(tex,name) {
   check(tex?.length>=128 && tex.toString('latin1',0,4)==='DDS ',reason)
   const field=i=>tex.readUInt32LE(i)
   const w=field(16),h=field(12),fmt=tex.toString('latin1',84,88)
-  check(w>0 && w<=4096 && h>0 && h<=4096 && field(4)===124 && field(28)===1 &&
-    field(76)===32 && field(108)===4096 && field(112)===0,reason)
+  check(w>0 && w<=4096 && h>0 && h<=4096 && field(4)===124 && field(28)>=1 && field(28)<=1+Math.floor(Math.log2(Math.max(w,h))) &&
+    field(76)===32 && field(108)===(field(28)>1?0x401008:4096) && field(112)===0,reason)
   if(field(80)===4 && /^DXT[135]$/.test(fmt))
-    check(tex.length===128+Math.ceil(w/4)*Math.ceil(h/4)*(fmt==='DXT1'?8:16),reason)
-  else check(field(80)===65 && field(88)===32 && field(84)===0 && tex.length===128+w*h*4,reason)
+    {
+      let length=128
+      for(let i=0;i<field(28);i++)length+=Math.ceil(Math.max(1,w>>i)/4)*Math.ceil(Math.max(1,h>>i)/4)*(fmt==='DXT1'?8:16)
+      check(tex.length===length,reason)
+    }
+  else check(field(28)===1 && field(80)===65 && field(88)===32 && field(84)===0 && tex.length===128+w*h*4,reason)
 }
 function unpack(input, id) {
   const max = 192 * 1024 * 1024
@@ -293,6 +297,11 @@ export function convert(input, profile, archive=join(profile,'pc_arch_level2.bin
     check(len<=96 && /^dm(fg|gm)p?_[a-z0-9_]+$/.test(name),'Invalid material ID')
     o+=4+len
     position(mh,o);position(mh,o+12)
+    // Thin walls can have zero-volume bounds. Pad the render/culling bounds only.
+    for(let k=0;k<12;k+=4){
+      mh.writeFloatLE(mh.readFloatLE(o+k)-.06,o+k)
+      mh.writeFloatLE(mh.readFloatLE(o+12+k)+.06,o+12+k)
+    }
     const nv=mh.readUInt32LE(o+36), ni=3*mh.readUInt32LE(o+32)
     check(v===mh.readUInt32LE(o+24) && t===mh.readUInt32LE(o+28) && nv>=3 && nv<=65535 &&
       ni>=3 && v+nv<=vc && t+ni<=ic,

@@ -97,6 +97,11 @@ xr.hl2Stop <- function(world)
     }
     h.blocked=false;
     local active=h.index;
+    if ("flatTool" in this && flatTool) {
+        redux.held=null;
+        flatTool=0;
+        active=1;
+    }
     h.index=0;
     h.armed=false;
     h.reload=-1;

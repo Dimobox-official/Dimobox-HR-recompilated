@@ -262,7 +262,7 @@ struct Painter {
         }
     }
     void engineButton(const ModOptions& o,int i,Area a,bool hover,bool active,bool tab) {
-        const bool en=o.english,enabled=(i || o.assetsMaps) && (tab || o.sandbox);
+        const bool en=o.english,enabled=(i || o.assetsMaps || o.range) && (tab || o.sandbox);
         auto c=enabled?(hover?white:i?orange:blue):dim;
         const wchar_t* state=i?(en?L"Experimental":L"Экспериментально"):
             (o.assetsMaps?(en?L"Stable":L"Стабильно"):(en?L"Files missing":L"Нет файлов"));
@@ -389,6 +389,10 @@ struct Painter {
             const wchar_t* hint=vr?(en?L"Redux arenas     L3 or hold X   Spawn menu":L"Арены Redux     L3 или зажми X   Меню спавна"):
                 (en?L"Redux arenas     F4   Spawn menu":L"Арены Redux     F4   Меню спавна");
             text(hint,800,614,22,orange,.5f,827);
+        } else if(!redux && o.range && o.sandbox) {
+            box(configureMaps.x,configureMaps.y,configureMaps.w,configureMaps.h,color(0x103044));
+            outline(configureMaps,choice==10?3.f:1.f,choice==10?orange:blue);
+            text(en?L"Tideworks    /    Training range":L"Полигон    /    Tideworks",800,614,23,white,.5f);
         } else if(enabled) {
             text(en?L"Choose a map to launch in Dimobox Engine":L"Выбери карту для запуска в Dimobox Engine",
                  800,614,22,blue,.5f);
@@ -463,13 +467,13 @@ struct Painter {
 // UI indices are deliberately independent of the protocol. A filtered page
 // stores original catalog indices so search and sorting cannot change a spawn ID.
 struct SpawnBrowser {
-    static constexpr int pageSize=14,numTools=7,maxSections=11;
+    static constexpr int pageSize=14,numTools=9,maxSections=11;
     static constexpr int sectionStart=20,prior=32,next=33,clear=34,exit=35;
     static constexpr Area closeBox{1293,101,60,61},searchBox{605,106,661,54};
     static constexpr Area paging[]={{555,657,85,49},{1269,657,84,49}};
     static Area category(int row){return {247,198.f+row*46,290,43};}
     static Area item(int i,bool tools) {
-        if(tools) return {555,198.f+i*63,798,58};
+        if(tools) return {555,198.f+i*57,798,53};
         return {555.f+(i%2)*404,198.f+(i/2)*63,394,58};
     }
     static std::string cleaned(std::string value) {
@@ -495,6 +499,8 @@ struct SpawnBrowser {
             {L"Бросить удерживаемый объект",L"Throw held object"},
             {L"Удалить последний созданный объект",L"Undo last spawn"},
             {L"Восстановить здоровье и боезапас",L"Restore health and ammo"},
+            {L"Ноклип    /    Полёт сквозь стены",L"Noclip    /    Fly through walls"},
+            {L"Нотаргет    /    Враги игнорируют игрока",L"Notarget    /    Enemies ignore player"},
             {L"Сесть в летающее такси",L"Drive hover taxi"},
             {L"Сесть в полицейскую машину",L"Drive police car"},
             {L"Сесть в спорткар",L"Drive sports car"},
@@ -632,7 +638,7 @@ struct SpawnBrowser {
         else if(action>=sectionStart && action<sectionStart+int(sections.size())) changeGroup(action-sectionStart);
         else if(action>=0 && action<visible()) {
             focus=action;
-            o.spawn=tools()?(group==2?17:8)+action:100+matches[page*pageSize+action];
+            o.spawn=tools()?(group==2?17+action:action>=7?22+action-7:8+action):100+matches[page*pageSize+action];
             noticeUntil=0;
             vrLog("Redux spawn command %d",o.spawn);
             return true;
@@ -657,7 +663,7 @@ struct SpawnBrowser {
         p.outline({607,113,386,56},1.6f,c);
         p.text(text,800,141,21,c,.5f,360);
     }
-    void paint(Painter& p,bool en,bool vr,bool pad,bool floating) const {
+    void paint(Painter& p,bool en,bool vr,bool pad,bool floating,int cheats) const {
         if(!floating)p.box(-p.space.left,-p.space.top,p.space.w,p.space.h,color(0x010b13,172));
         p.box(215,80,1170,740,color(0x061620,252));p.outline({215,80,1170,740},1.5f,border);
         p.box(215,80,1170,5,blue);
@@ -707,6 +713,9 @@ struct SpawnBrowser {
             p.text(num.c_str(),a.x+30,a.y+28,17,picked?orange:soft,.5f,36);
             p.box(a.x+56,a.y+11,1,a.h-22,border);
             auto caption=tools()?std::wstring(toolName(group==2?i+numTools:i,en)):entries[matches[index]].title;
+            if(group==1 && !vr && i==0)caption=en?L"Physgun    /    Hold left to move, right to launch":L"Физган    /    Зажми ЛКМ для захвата, ПКМ для броска";
+            if(group==1 && !vr && i==1)caption=en?L"Toolgun    /    Left to remove, right to undo spawn":L"Тулган    /    ЛКМ удалить, ПКМ отменить спавн";
+            if(group==1 && i>=7)caption+=((cheats & (1<<(i-7))) ? (en?L"    [ON]":L"    [ВКЛ]") : (en?L"    [OFF]":L"    [ВЫКЛ]"));
             if(caption.size()>30&&!tools()) caption=caption.substr(0,17)+L"..."+caption.substr(caption.size()-10);
             p.text(caption.c_str(),a.x+70,a.y+28,tools()?22:20,white,0,a.w-83);
         }
@@ -800,7 +809,7 @@ struct ModMenu::State {
         if(FAILED(commands->Map(vertices.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped))) return false;
         Painter p{font,space,static_cast<Vertex*>(mapped.pData)};
         if(inArena) {
-            if(opened)browser.paint(p,o.english,vr,pad,floating);
+            if(opened)browser.paint(p,o.english,vr,pad,floating,o.cheats);
             else browser.toast(p,o.english,vr,pad);
         }
         else if(opened) p.panel(o,selected,vr,pad,scripts,page,maps,redux);
@@ -1017,7 +1026,7 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
     if(s.opened && ((pressed&back) || (pressed&pad&shortcut) || requested==int(s.maps))) s.close();
     else if(requested>=0) {
         s.opened=true;s.scripts=false;s.page=0;s.maps=requested==1;
-        s.redux=s.maps && !options.assetsMaps;
+        s.redux=s.maps && !options.assetsMaps && !options.range;
         s.selected=!s.maps?0:options.sandbox?2:tabId;
         vrLog("%s panel opened in %s",s.maps?"Maps":"Mods",vr?"VR":"PC");
     } else if(s.opened) {
@@ -1038,10 +1047,11 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
                     for(int i=0;i<4;++i)add(i<2?i+2:firstImport+i-2,smallMap(i));
                 } else for(int i=0;i<2;++i)add(i+2,mapCards[i]);
             } else if(!options.sandbox) add(tabId,configureMaps);
-            if(options.assetsMaps)add(!s.redux,engines[!s.redux]);
+            if(!s.redux && options.sandbox && options.range)add(10,configureMaps);
+            if(options.assetsMaps||options.range)add(!s.redux,engines[!s.redux]);
             add(s.redux,engines[s.redux]);
         } else for(int i=0;i<count;++i) {
-            if(!s.scripts && i>=2 && (!options.sandbox || (i==2 && !options.assetsMaps)))continue;
+            if(!s.scripts && i>=2 && (!options.sandbox || (i==2 && !options.assetsMaps && !options.range)))continue;
             add(i,s.scripts?scriptRow(i):buttons[i]);
         }
         if(s.scripts && s.page>0) add(prevPage,pages[0]);
@@ -1054,7 +1064,9 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
         if(pressed&(up|down)) idx=(idx+((pressed&up)?total-1:1))%total;
         s.selected=order[idx];
         const int action=(pressed&click)?hover:((pressed&confirm)?s.selected:-1);
-        if(s.maps && action>=firstImport && action<firstImport+2) {
+        if(s.maps && action==10 && !s.redux && options.range && options.sandbox){
+            options.map=7;s.close();
+        } else if(s.maps && action>=firstImport && action<firstImport+2) {
             options.map=5+action-firstImport;
             s.close();
             vrLog("Mods import selection map=%d",options.map);

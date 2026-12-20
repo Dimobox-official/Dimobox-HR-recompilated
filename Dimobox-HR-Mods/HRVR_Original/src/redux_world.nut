@@ -35,8 +35,80 @@ if ("dimoboxXR" in ::getroottable() && "redux" in ::dimoboxXR) {
     xr.redux.epoch=xr.generation;
 }
 
+// State belongs to this survival arena. No global cvar or faction table is changed.
+if (!("fly" in xr.redux)) {
+    xr.redux.fly <- false;
+    xr.redux.mask <- null;
+    xr.redux.actorId <- -1;
+}
+xr.flatTool <- 0;
+
+xr.reduxTarget <- function(world,disable)
+{
+    local actor=world.GetPC();
+    if (!actor || !actor.GetAI()) return false;
+    local reputation=actor.GetAI().GetReputation();
+    if (!reputation) return false;
+    if (disable) {
+        if (redux.mask==null || redux.actorId!=actor.GetId()) {
+            redux.mask=reputation.qm_Affiliation;
+            redux.actorId=actor.GetId();
+        }
+        reputation.qm_Affiliation=0;
+    } else {
+        if (redux.mask==null || redux.actorId!=actor.GetId()) return false;
+        reputation.qm_Affiliation=redux.mask;
+        redux.mask=null;
+    }
+    reputation.SetVisibilityMasks(actor);
+    if (disable) foreach (ref in redux.objects) {
+        if (!ref.npc) continue;
+        local npc=reduxOwned(world,ref);
+        if (!npc || !npc.GetAI()) continue;
+        local ai=npc.GetAI();
+        ai.NotifyVanished(actor.GetId());
+        if (ai.GetTarget()==actor.GetId()) ai.ClearTarget();
+    }
+    return true;
+};
+
+// PC equipment uses the regular weapon visibility and fire lock, but never
+// allocates an arsenal slot or requires an imported model.
+xr.reduxFlatTool <- function(world,pc,data)
+{
+    local actor=world.GetPC(),user=world.GetUser(),w=actor.GetWeapon();
+    if (!w || !w.qm_Equipped || ::CEntity.IsNull(w.GetEntity())) {hl2Stop(world);return;}
+    local e=w.GetEntity(),h=hl2;
+    if (flatTool!=data.tool || !eq.visual || eq.visual.id!=w.GetId() || eq.visual.entity!=e.GetId()) {
+        hl2Stop(world);
+        releaseFire(world);
+        user.PCFireStop(1);
+        user.PCFireStop(2);
+        flatTool=data.tool;
+        eq.visual={id=w.GetId(),entity=e.GetId(),parentId=0,pos=null,rot=null,hidden=true};
+    }
+    e.SetVisible(false);
+    user.SetFireDisablingFlag(true,h.flag);
+    h.blocked=true;
+    local buttons=data.hl2Buttons & 3;
+    if (!buttons) h.armed=true;
+    local pressed=buttons & ~h.buttons;
+    h.buttons=buttons;
+    if (!h.armed) return;
+    local view=reduxView(world,data);
+    if (flatTool==1) {
+        if (pressed & 2) { if (redux.held) reduxTool(world,pc,view,12); }
+        else if (!(buttons & 1)) redux.held=null;
+        else if ((pressed & 1) && !redux.held) reduxTool(world,pc,view,8);
+    } else if (pressed & 1) reduxTool(world,pc,view,9);
+    else if (pressed & 2) reduxTool(world,pc,view,13);
+};
+
 xr.reduxReset <- function()
 {
+    redux.fly=false;
+    redux.mask=null;
+    redux.actorId=-1;
     redux.map=redux.pending=0;
     redux.held=null;
     redux.vehicle=null;
@@ -519,6 +591,14 @@ xr.reduxTool <- function(world,pc,view,action)
 {
     if (redux.vehicle && action!=10 && action!=13 && (action<17 || action>21))
         return reduxRefuse("leave the vehicle first",5);
+    if (action==22) {
+        local user=world.GetUser();
+        redux.held=null;
+        user.FlyMode(!user.qm_FreeCam);
+        redux.fly=user.qm_FreeCam;
+        return true;
+    }
+    if (action==23) return reduxTarget(world,redux.mask==null);
     if (action>=100) {
         if (!("reduxCatalog" in this) || catalogMap!=redux.map || action-100>=reduxCatalog.len())
             return reduxRefuse("catalog not ready",5);
@@ -592,6 +672,8 @@ xr.reduxTick <- function(world,pc,data,now,inMenu)
             reduxReset();
             r.result=2;
         }
+        if (r.fly && !world.GetUser().qm_FreeCam) r.fly=false;
+        if (r.map && pc && r.mask!=null && pc.id!=r.actorId) reduxTarget(world,true);
         if (r.vehicle) {
             try { reduxDrive(world,pc,data,now); }
             catch (e) { reduxExit(world); throw e; }
@@ -615,7 +697,7 @@ xr.reduxTick <- function(world,pc,data,now,inMenu)
             r.requested=now;
             ::LoadMap(reduxMaps[action]);
             r.result=1;
-        } else if (r.map && pc && world.GetUser().qm_SurvivalMode) {
+        } else if (r.map && (pc || (r.fly && action==22)) && world.GetUser().qm_SurvivalMode) {
             if (reduxTool(world,pc,reduxView(world,data),action)) r.result=1;
             else if (!r.error.len()) reduxRefuse("no valid target for tool "+action,4);
         } else reduxRefuse("sandbox not ready",5);

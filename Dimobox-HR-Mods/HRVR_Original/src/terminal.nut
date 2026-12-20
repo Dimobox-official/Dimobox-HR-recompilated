@@ -1,6 +1,35 @@
 // The native 3D Animatix surface does its own cursor projection and hit tests.
 // Pass only distinct presses to the hovered widget. Never send a weapon click
 // or modify points, upgrades, achievements or the confirmation dialog here.
+// Use only the contacts already admitted by the native radar upgrades.
+xr.radarPacket <- function(world)
+{
+    local pc=world.GetPC(), u=world.GetUser();
+    if (!pc || !u || !("qm_radarItems" in u)) return "";
+    local foes=u.IsUpgradeActive("misc_0_1",pc);
+    local xp=u.IsUpgradeActive("misc_0_2",pc);
+    if (!foes && !xp) return "";
+    local pos=pc.GetPosition(), f=pc.GetOrientation().MulByVector(::VectorConstants.EY);
+    local dots="", count=0;
+    for(local kind=0;kind<2;kind++) {
+        if ((kind==0 && !foes) || (kind==1 && !xp)) continue;
+        foreach(id,item in u.qm_radarItems) {
+            if (count>=16 || (kind==0 && count>=10)) break;
+            if (item.Type!=kind) continue;
+            local obj=world.GetById(id);
+            if (!obj) continue;
+            local p=obj.GetPosition();
+            local dx=p.X-pos.X,dy=p.Y-pos.Y;
+            local scale=::sqrt(dx*dx+dy*dy);
+            if (scale<45.0) scale=45.0;
+            local x=(100*(dx*f.Y-dy*f.X)/scale).tointeger();
+            local y=(100*(dx*f.X+dy*f.Y)/scale).tointeger();
+            dots+=" "+(kind*40401+(x+100)*201+y+100);
+            count++;
+        }
+    }
+    return " R "+count+dots;
+};
 xr.terminalWarned <- false;
 xr.terminalState <- 0; // 1 screen, 2 confirmation, 3 cursor outside panel
 xr.panelId <- -1;

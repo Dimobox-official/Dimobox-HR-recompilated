@@ -23,7 +23,7 @@ export function readModel(read,path,skin=0,warn=console.warn){
     let ref=read(base+'.vmt')?.toString()?.match(/\$basetexture"?\s+"?([^"\r\n\t ]+)/i)?.[1]
     if(mat==='screen')ref='models/weapons/v_toolgun/screen_bg'
     let data=(ref&&read('materials/'+ref+'.vtf'))||read(base+'.vtf')
-    if(data){try{return vtfToDds(data,512)}catch(e){warn('invalid diffuse',path,mat,e.message)}}
+    if(data){try{return vtfToDds(data,path.endsWith('/v_superphyscannon')||path.endsWith('/v_toolgun')?2048:512)}catch(e){warn('invalid diffuse',path,mat,e.message)}}
    }
    warn('no static diffuse',path,mat)
    return Buffer.alloc(0)
@@ -81,6 +81,30 @@ const libraries=[join(gm,'garrysmod_dir.vpk'),join(hl,'hl2_misc_dir.vpk'),join(h
 function read(p){p=p.replaceAll('\\','/').replace(/\/+/g,'/').toLowerCase()
  for(const a of libraries){let e=a.get(p);if(e)return e()}return null}
 const files=new Map()
+if(process.argv[5]==='--tools'){
+ // First person meshes contain the matching hand as the final material.
+ // Both renderers use a common right/forward/up basis in metres.
+ for(const [id,model,root,scale,surfaces] of [
+   ['phys','v_superphyscannon',[-11,-30.7,51.9],.016,2],
+   ['tool','v_toolgun',[-3.7,-22,59.7],.024,5]]){
+   const b=readModel(read,'models/weapons/'+model)
+   if(b.readUInt32LE(4)!==surfaces)throw Error('Unsupported viewmodel '+id)
+   for(let pos=8;pos<b.length;){
+     const n=b.readUInt32LE(pos),size=b.readUInt32LE(pos+4)
+     if(!size)throw Error('Missing local material '+id)
+     pos+=8
+     for(let j=0;j<n;j++,pos+=32)for(let k=0;k<6;k++){
+       const off=pos+k*4,sign=k%3===2?1:-1
+       const v=b.readFloatLE(off)
+       b.writeFloatLE(sign*(k<3?(v-root[k])*scale:v),off)
+     }
+     pos+=size
+   }
+   files.set('data/dimobox/gmod/'+id+'.dms',b)
+ }
+ writeFileSync(out,packArchive(files),{flag:'wx'})
+ console.log('Imported Garry’s Mod first person tools and hands')
+}else{
 const items={phys:['weapons/w_physics',1],tool:['weapons/w_toolgun'],pistol:['weapons/w_pistol'],smg:['weapons/w_smg1'],shotgun:['weapons/w_shotgun'],pulse:['weapons/w_irifle'],crossbow:['weapons/w_crossbow'],rocket:['weapons/w_rocket_launcher'],crowbar:['weapons/w_crowbar'],revolver:['weapons/w_357'],crate:['props_junk/wood_crate001a'],drum:['props_c17/oildrum001'],chair:['props_c17/furniturechair001a'],cone:['props_junk/trafficcone001a'],block:['props_c17/concrete_barrier001a'],car:['buggy'],boat:['airboat']}
 for(const [id,[name,skin]] of Object.entries(items)){
  try{const b=readModel(read,'models/'+name,skin);files.set('data/dimobox/'+id+'.dms',b);console.log(id,b.length)}
@@ -89,4 +113,5 @@ for(const [id,[name,skin]] of Object.entries(items)){
 if(!files.size)throw Error('No compatible models')
 writeFileSync(out,packArchive(files))
 console.log('Local models:',files.size,'of',Object.keys(items).length,'=>',out)
+}
 }

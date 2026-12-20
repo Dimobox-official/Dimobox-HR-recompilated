@@ -122,6 +122,13 @@ int main(int argc,char** argv) {
     Frame left=render(),right=render(1);
     vrLog("WristHud WARP left %d..%d right %d..%d pixels %d green %d red %d cyan %d",
         left.left,left.right,right.left,right.right,left.pixels,left.green,left.red,left.cyan);
+    info.radarCount=16;
+    for(int i=0;i<16;++i)
+        info.radar[i]=(i>=10?40401:0)+(i%4*50+25)*201+(i/4*50+25);
+    Frame radar=render();
+    check(radar.pixels>26000 && radar.bgra!=left.bgra && radar.cyan>left.cyan && radar.red>left.red,"radar contacts");
+    if(argc>2)radar.save(argv[2]);
+    info.radarCount=0;
     if(argc>1) {
         auto g=f.hand[0].grip;
         f.hand[0].grip=VrPose{{-.012f,-.046f,-.38f},{-.5f,.5f,.5f,.5f},true};

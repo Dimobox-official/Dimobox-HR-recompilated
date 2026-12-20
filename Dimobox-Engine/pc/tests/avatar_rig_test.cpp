@@ -27,7 +27,8 @@ int main(int argc,char** argv){
         return &(clips[name]=std::move(loaded.front()));
     });
     CHECK(rig.idle && rig.seat && rig.jump && rig.land && rig.sprint);
-    CHECK(clips.size()==19);
+    CHECK(clips.size()==35 && rig.turn[0] && rig.turn[1] && rig.stop && rig.jumpUp && rig.jumpFar && rig.landFast);
+    CHECK(rig.mount[0] && rig.mount[1] && rig.mount[2] && rig.unmount[0] && rig.unmount[1] && rig.unmount[2]);
     float hand[16],feet[3]={12,4,0},look[3]={0,1,0},vel[3]={};
     auto step=[&](bool ground, int mode){
         rig.step(sk,feet,vel,look,ground,1.f/60.f,mode,0,nullptr,0,true,hand);

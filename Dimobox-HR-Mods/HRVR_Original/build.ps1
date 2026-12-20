@@ -17,7 +17,7 @@ try {
     $objects=@('build/reshade_ms.o')
     $hands=@('build/gloves.o','build/port_wheel.o','build/hero.o','build/katana.o','build/firearms.o','build/wrist_hud.o','build/hl2_models.o')
     $compat=@('-D_USE_MATH_DEFINES','-I../HRMOD_port/pc/compat','-I../HRMOD_port/pc')
-    foreach($name in 'anim','hkt','archive','hero_data'){
+    foreach($name in 'anim','hkt','archive','dds','hero_data'){
         $folder=if($name -eq 'hero_data'){'src'}else{$game}
         Invoke-Compile @compat -c "$folder/$name.cpp" -o "build/$name.o"
         $hands+="build/$name.o"

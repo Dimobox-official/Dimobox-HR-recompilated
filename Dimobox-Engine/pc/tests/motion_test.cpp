@@ -8,6 +8,20 @@ int main() {
     for (int fps : {15,30,60,144}) {
         ViewMotion m;
         const float dt=1.f/fps;
+        ViewMotion turning;
+        turning.look(dt,3.141f,0,true,false,false,0);
+        turning.look(dt,-3.141f,0,true,false,false,0);
+        assert(std::abs(turning.lagX)<.001f);
+        for(int i=1;i<=fps;i++){
+            turning.look(dt,-3.141f+2.f*i*dt,i*dt,true,true,false,0);
+            turning.advance(dt,9.f*dt,0,-9,true,false,false);
+        }
+        assert(std::abs(turning.lagX-.020f)<1e-5f && std::abs(turning.lagY+.009f)<1e-5f);
+        assert(std::abs(turning.rollDegrees-.4f)<1e-5f);
+        for(int i=0;i<fps;i++)turning.advance(dt,9.f*dt,0,9,true,false,true);
+        assert(std::abs(turning.rollDegrees+.8f)<1e-5f);
+        turning.look(dt,1,1,false,true,false,1);
+        assert(!turning.tracking && !turning.lagX && !turning.lagY && !turning.sprintMix);
         int contacts=0;
         for(int i=0;i<fps*10;i++) contacts+=m.advance(dt,9.f*dt,0,0,true,false,false);
         assert(contacts==44);

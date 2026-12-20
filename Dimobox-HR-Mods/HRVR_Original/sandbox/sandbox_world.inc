@@ -34,6 +34,7 @@ void Sandbox::mount(App& a){
     // Optional caches for private builds. User-supplied files in the selected directory win.
     add("pc_arch_dimobox_gm_construct.bin","data/levels/gm_construct/gm_construct.rhm");
     add("pc_arch_dimobox_gm_flatgrass.bin","data/levels/gm_flatgrass/gm_flatgrass.rhm");
+    add("pc_arch_dimobox_gmtools.bin","data/dimobox/gmod/phys.dms");
     add("pc_arch_dimobox_models.bin","data/dimobox/phys.dms");
     add("pc_arch_hl2view.bin","data/local/hl2/pistol.hvm");
 #endif
@@ -51,6 +52,11 @@ void Sandbox::init(App& a){
     savedXp=g.xp;
     lastShot=g.shotCount;
     g.god=false;g.infAmmo=false;g.setUnlockAll(true);
+    g.playerAnimations.scan(a.A);
+#ifdef HR_PC
+    if(getenv("HR_SMOKE") && getenv("HR_ANIM_AUDIT"))auditAnimations(a);
+    if(getenv("HR_SMOKE") && getenv("HR_ROSTER_AUDIT"))testCombat(a);
+#endif
     g.avatarView=1;
     memcpy(spawn,a.player.pos,12);
     initRenderer(a);
@@ -60,6 +66,11 @@ void Sandbox::init(App& a){
 void Sandbox::close(App& a){
     if(!active)return;
     Game& g=a.game;
+    g.sandboxNoTarget=false;
+    for(auto& part:toolHands){
+        glDeleteTextures(1,&part.tex);glDeleteBuffers(1,&part.vbo);glDeleteVertexArrays(1,&part.vao);
+    }
+    stopPreview(g);
     g.avatarView=0;g.avatarExternalItem=false;g.avatarItemId="";
     g.xp=savedXp;g.curMode[0]=oldMode[0];g.curMode[1]=oldMode[1];
     g.selectWeapon(oldGun);g.applyMode();if(oldKatana)g.selectKatana();
@@ -83,12 +94,13 @@ void Sandbox::weather(App& a){
         z.sunDir[0]=cosf(moonYaw)*.94f;z.sunDir[1]=sinf(moonYaw)*.94f;z.sunDir[2]=.341f;
     }
     const float daylight[3]={1.f,.92f,.78f}, fill[3]={.40f,.48f,.57f}, moonlight[3]={.24f,.36f,.56f};
+    const bool flat=hr::chapterId(a.levels[a.levelIdx])=="gm_flatgrass";
     const float sunK=storm?.30f:rain?.5f:snow?.62f:1.f;
     for(int k=0;k<3;k++){
         float bounce=flash*(.42f+.08f*k);
-        z.sun[k]=(night?moonlight[k]*(moon?.87f:.28f):daylight[k]*sunK)+bounce;
+        z.sun[k]=(night?moonlight[k]*(moon?.87f:.28f):daylight[k]*sunK*(flat?.70f:1.f))+bounce;
         z.sun2[k]=z.sun[k]*.18f;
-        z.ambient[k]=(night?moonlight[k]*.58f:fill[k]*(storm?.68f:rain?.85f:snow?1.18f:1.f))+bounce*.52f;
+        z.ambient[k]=(night?moonlight[k]*.58f:fill[k]*(flat?.84f:1.f)*(storm?.68f:rain?.85f:snow?1.18f:1.f))+bounce*.52f;
         z.glowTint[k]=1;
     }
     z.glowThr=.84f;z.glowStr=1.15f;z.gamma=1;z.vignette=false;
@@ -106,6 +118,7 @@ void Sandbox::choose(App& a,int id){
     if(id>=Pistol && id<Crate && id!=Gravity && !hl2){message(a,"Включите мод Half-Life 2 в меню Redux");return;}
     if(held>=0)grab(a,false);
     item=id;
+    touchGrab=touchPress=false;
     if(id==Bar)g.selectKatana();
     else if(id>=0){
         const int branch=(id==Pulse||id==Bow||id==Phys)?1:0;
@@ -117,7 +130,7 @@ void Sandbox::choose(App& a,int id){
     lastGun=g.curGun;
     g.avatarExternalItem=id>=0;
     lockFire=true;prevFire=false;pull=pullWasDown=false;
-    if(id>=0)message(a,std::string(names[id])+(models[id].local?"  /  Source":"  /  Dimobox"));
+    if(id>=0)message(a,std::string(names[id])+(models[id].local?(id<=Tool?"  /  GMod":"  /  Source"):"  /  Dimobox"));
 }
 void Sandbox::matrix(const Prop& p,float* m)const{
     const float c=cosf(p.yaw),s=sinf(p.yaw);
@@ -193,7 +206,7 @@ void Sandbox::grab(App& a,bool freeze){
     p.fixed=freeze;
     p.sleep=0;
     if(freeze){memset(p.v,0,12);p.tipRate=p.yawRate=0;}
-    held=-1;beam=false;
+    held=-1;beam=touchGrab=false;
     if(freeze)message(a,"Объект зафиксирован");
 }
 void Sandbox::interact(App& a){
@@ -263,6 +276,7 @@ void Sandbox::tick(App& a,const float* pos,const float* aim,bool fire,float dt){
                                   "physcannon","grenade","stunstick","bugbait","slam"};
     g.avatarItemId=(ride<0&&item>=0&&item<Crate)?viewIds[item]:"";
     // In the cockpit the standing legs would cut through the dashboard.
+    if(g.playerAnimations.active() && (!third || ride>=0 || a.fly || (!open && (fire || std::hypot(a.player.vel[0],a.player.vel[1])>.5f))))stopPreview(g);
     g.avatarView=(third&&!a.fly)?(ride>=0?3:2):g.vr&&ride>=0?0:1;
     g.avatarExternalItem=item>=0||ride>=0;
     if(!fire)lockFire=false;
@@ -278,16 +292,25 @@ void Sandbox::tick(App& a,const float* pos,const float* aim,bool fire,float dt){
         }
         memcpy(v.p,a.player.pos,12);v.yaw=rideYaw;
     }
-    if((item==Phys||item==Tool)&&fire&&!prevFire){
+    const bool tap=touchPress && ride<0;
+    touchPress=false;
+    if(tap)lockFire=false;
+    if(tap && item==Phys && held>=0){
+        grab(a,false);
+        message(a,"Объект отпущен");
+    }else if((item==Phys||item==Tool)&&(tap||(fire&&!prevFire))){
         float hit;
+        bool found=false;
         if(c.raycast(pos,aim,38.f,hit)&&c.lastBox>=0){
             for(int i=0;i<int(props.size());i++)if(props[i].type>=0&&props[i].box==c.lastBox){
+                found=true;
                 if(item==Tool){erase(a,i);message(a,"Объект удалён");}
-                else{held=i;distance=std::clamp(hit+.3f,2.4f,24.f);props[i].fixed=false;wakeProps();}
+                else{held=i;touchGrab=tap;distance=std::clamp(hit+.3f,2.4f,24.f);props[i].fixed=false;wakeProps();
+                    if(tap)message(a,"Захвачено   /   Огонь — отпустить, СТОП — закрепить");}
                 break;
             }
         }
-        if(item==Phys&&held<0)message(a,"Наведитесь на созданный объект");
+        if(!found)message(a,"Наведитесь на созданный объект");
     }
     if(item==Gravity && ride<0){
         const bool impulse=fire&&!prevFire;
@@ -310,7 +333,7 @@ void Sandbox::tick(App& a,const float* pos,const float* aim,bool fire,float dt){
             message(a,"Гравипушка   /   Импульс");
         }else if(!pull && held>=0)grab(a,false);
         pullWasDown=pull;
-    }else if(!fire&&held>=0)grab(a,false);
+    }else if(!fire&&!touchGrab&&held>=0)grab(a,false);
     prevFire=fire;
     // Game::update resolves shots after this tick. Process the completed shot once next frame.
     if(lastShot!=g.shotCount){

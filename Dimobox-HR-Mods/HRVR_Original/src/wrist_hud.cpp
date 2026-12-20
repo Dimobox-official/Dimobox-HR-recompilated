@@ -53,7 +53,7 @@ struct Point {float x,y;};
 struct Tint {float r,g,b,a;};
 struct Vertex { Vec p; Point uv,local; Tint color; };
 struct Sprite { float x,y,w,h; };
-constexpr size_t maxVertices=288;
+constexpr size_t maxVertices=640;
 // hud_bars.aix, skillpoints. Each half of the 1 s pulse uses a cubic
 // Bezier with time on X. Fold the falling half back to the same Y curve.
 float skillAlpha(uint64_t ms) {
@@ -172,6 +172,22 @@ struct Panels {
         // xp_ball_on_1 has a dim background beneath the orange digit.
         const float glow=info.skillPoints>0?.03f:.15f+.5f*xp;
         sprite("hud_xp_ball",.278f,.72f,.1f,{1.5f,70/255.f*1.5f,0,glow},false,.87f);
+        if(info.radarCount){
+            // Alpha -2 marks the translucent backing. Other HUD glyphs remain additive.
+            sprite("hud_xp_ball",.41f,1.18f,.50f,{.012f,.056f,.085f,-2.f});
+            for(int i=0;i<24;i++){
+                float angle=i*.26179939f;
+                sprite("hud_xp_ball",.41f+std::sin(angle)*.22f,1.18f+std::cos(angle)*.22f,
+                       i?.012f:.024f,{.29f,.92f,1.f,.88f});
+            }
+            sprite("hud_xp_ball",.41f,1.18f,.019f,{1.f,1.f,1.f,1.f});
+        }
+        for(int i=0;i<info.radarCount;++i){
+            const int v=info.radar[i]%40401;
+            const bool xpDot=info.radar[i]>=40401;
+            sprite("hud_xp_ball",.41f+(v/201-100)*.00183f,1.18f+(v%201-100)*.00183f,
+                   xpDot?.031f:.038f,xpDot?Tint{.12f,2,2,1}:Tint{2,.09f,.03f,1});
+        }
         if(info.skillPoints>0) {
             char glyph[]="hud_font_0";
             if(info.skillPoints<=9) glyph[9]=char('0'+info.skillPoints);
@@ -251,7 +267,8 @@ float4 ps(Varying i):SV_Target {
     float3 rgb=t.rgb*i.tint.rgb;
     if(i.tint.a>=0) rgb*=saturate(t.a*i.tint.a);
     if(origin.w>.5) rgb=pow(max(rgb,0),2.2);
-    return float4(rgb,1);
+    if(i.tint.a < -1.5) return float4(rgb,1)*(.86*t.a);
+    return float4(rgb,i.tint.a<0?1:0);
 }
 )hlsl";
 bool compile(const char* entry,const char* profile,ComPtr<ID3DBlob>& code) {
@@ -331,7 +348,7 @@ bool WristHud::init(ID3D11Device* device,const char* dir) {
     D3D11_BLEND_DESC blend{};
     auto& rt=blend.RenderTarget[0];
     rt.BlendEnable=true;rt.SrcBlend=D3D11_BLEND_ONE;
-    rt.DestBlend=rt.DestBlendAlpha=D3D11_BLEND_ONE;
+    rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;rt.DestBlendAlpha=D3D11_BLEND_ONE;
     rt.SrcBlendAlpha=D3D11_BLEND_ZERO;
     rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
     rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;

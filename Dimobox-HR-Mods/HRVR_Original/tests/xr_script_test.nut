@@ -11,7 +11,7 @@ function step(row, dt = 0.02, yaw = 90, pitch = 0)
 }
 function checkAck(s)
 {
-    assert(::split(::ack," ").len()==44);
+    assert(::split(::ack," ").len()==45);
     return ::ack.slice(0,s.len()) == s;
 }
 assert(::events.len() == 2 && ::calls == 0 && checkAck("1 1"));
@@ -62,6 +62,10 @@ assert(::dimoboxXR.decode(ext + "13 5 2 1 43 2 1 2").terminalButton==2);
 local packet = ext + "13 5 2 1 43 2 1 2 ";
 local action=::dimoboxXR.decode(packet+"0 0 1 17 1309");
 assert(action.flat && action.reduxId==17 && action.reduxAction==1309);
+assert(::dimoboxXR.decode(packet+"0 1 1 17 22 169 100 4").tool==1);
+assert(::dimoboxXR.decode(packet+"0 2 1 17 23 169 100 5").tool==2);
+assert(::dimoboxXR.decode(packet+"0 2 0 17 23 169 100 5")==null);
+assert(::dimoboxXR.decode(packet+"1 2 1 17 23 169 100 5")==null);
 local headset=::dimoboxXR.decode(packet+"0 0 0 17 1309 185 50");
 assert(!headset.flat && headset.eyeCm==185 && headset.reticle==50 && headset.reduxAction==1309);
 local laser=::dimoboxXR.decode(packet+"0 0 0 0 0 185 0 -0.02 0.46 0.10");
@@ -177,7 +181,7 @@ assert(log.game==0 && log.gear==0 && log.objects==0);
 step("92"+row+"5 4 1",0.02,-23.75,19.5);
 assert(log.game==1 && log.gear==0 && log.objects==0 && ::calls==before);
 local ackRow=::split(::ack," ");
-assert(ackRow.len()==44 && ackRow[25]=="0" && ackRow[26]=="5" && ackRow[27]=="34");
+assert(ackRow.len()==45 && ackRow[25]=="0" && ackRow[26]=="5" && ackRow[27]=="34");
 assert(ackRow[28]=="499" && ackRow[29]=="0" && ackRow[30]=="0" && ackRow[31]=="0");
 assert(ackRow[32]=="-2375" && ackRow[33]=="-1950");
 step("93"+row+"0 0 1");

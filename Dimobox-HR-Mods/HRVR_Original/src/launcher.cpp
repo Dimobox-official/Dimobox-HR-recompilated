@@ -94,21 +94,21 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int) {
     }
     CloseHandle(process.hThread);
     if(!mod || preview){ CloseHandle(process.hProcess);return 0; }
-    HANDLE events[2]{};
-    for(int i=0;i<2;++i)
+    HANDLE events[3]{};
+    for(int i=0;i<3;++i)
         events[i]=CreateEventW(nullptr,TRUE,FALSE,mods::mapEvent(process.dwProcessId,i+1).c_str());
     WaitForSingleObject(process.hProcess,INFINITE);
     CloseHandle(process.hProcess);
     int map=0;
-    for(int i=0;i<2;++i)if(events[i]){
+    for(int i=0;i<3;++i)if(events[i]){
         if(WaitForSingleObject(events[i],0)==WAIT_OBJECT_0)map=i+1;
         CloseHandle(events[i]);
     }
-    if(!map || !mods::option(flat,L"Sandbox") || !mods::maps()) return 0;
+    if(!map || !mods::option(flat,L"Sandbox") || (map==3?!mods::rangeAvailable():!mods::maps())) return 0;
     SetEnvironmentVariableW(L"HR_MODS_HL2",mods::option(flat,L"HL2")?L"1":L"0");
     SetEnvironmentVariableW(L"DIMOBOX_HRVR",nullptr);
     std::wstring sandbox=std::wstring(path)+L"\\Sandbox", exe=sandbox+L"\\Dimobox-Sandbox.exe";
-    std::wstring cmd=L"\""+exe+L"\" -data \"..\\..\\..\" -map "+(map==1?L"gm_construct":L"gm_flatgrass");
+    std::wstring cmd=L"\""+exe+L"\" -data \"..\\..\\..\" -map "+(map==3?L"dm_sandbox":map==1?L"gm_construct":L"gm_flatgrass");
     if(!flat)cmd+=L" -vr";
     if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,sandbox.c_str(),&startup,&process)){
         MessageBoxW(nullptr,L"Не удалось запустить Dimobox Sandbox.",title,MB_ICONERROR);

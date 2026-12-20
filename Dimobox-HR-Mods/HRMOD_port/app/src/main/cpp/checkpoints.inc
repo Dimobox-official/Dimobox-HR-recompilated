@@ -169,7 +169,11 @@ struct Checkpoint {
         io.scalar(g.ep1,-10,10000);io.scalar(g.ep2,-10,10000);io.scalar(g.xp,0,100000000);
         io.integer(g.kills,0);io.integer(g.total,0);io.integer(g.picked,0);
         for(int i=0;i<3;i++){
-            const int tier=io.number(g.upgradeLevel[i],0,Game::upgradeMax);
+            // Earlier saves contain the armor tier alone in the low three bits.
+            const int value=io.number(g.upgradeLevel[i]+(i==2?(g.suit<<3):0),0,i==2?262143:Game::upgradeMax);
+            const int tier=value&7;
+            if(tier>Game::upgradeMax){io.ok=false;return;}
+            if(i==2 && io.apply)g.restoreSuit(value>>3);
             if(!io.apply)continue;
             const int delta=tier-g.upgradeLevel[i];
             if(i<2&&delta){
@@ -207,13 +211,19 @@ struct Checkpoint {
             }
             if(!io.reading&&next>=g.enemies.size()){io.ok=false;return;}
             Enemy& e=io.reading?local:g.enemies[next++];
-            const int def=io.number(e.def,0,int(g.defs.size())-1);
-            const int model=io.number(e.model,0,int(g.models.size())-1);
+            int def=io.number(e.def,0,int(g.defs.size())-1);
+            int model=io.number(e.model,0,int(g.models.size())-1);
             const int sp=io.number(e.spawnEnt,-1,maxId);
             if(!io.ok||!g.models[model]||!g.arch){io.ok=false;return;}
+            // Legacy saves placed the map-specific boss directly after the base actors.
+            if(io.reading && def==int(g.baseRoster) && sp>=0 &&
+               (sp==bossEntity || (g.wld && !std::strcmp(g.defs.back().name,"mid1_police_gunship") && g.wld->ents[sp].name.find("gunship")!=std::string::npos))){
+                const int old=sp==bossEntity?bossDefinition:int(g.defs.size())-1;
+                if(old>=0){def=old;model=g.defs[def].model;}
+            }
             if(g.defs[def].model!=model&&!(def==12&&model>=11&&model<=13)){io.ok=false;return;}
             if(g.defs[def].neutral&&!g.models[model]->vao)g.loadConcreteMixer(*g.models[model]);
-            if(!g.models[model]->vao){io.ok=false;return;}
+            if(!g.models[model]->vao && !g.loadExtra(def)){io.ok=false;return;}
             io.vector(e.body.pos,3);io.scalar(e.yaw);io.scalar(e.hp);
             io.scalar(e.empLeft);io.scalar(e.gorilla.wait);
             const int wake=io.number(e.empWake,0,1);
@@ -221,7 +231,9 @@ struct Checkpoint {
             const int stage=io.number(int(e.gorilla.stage),0,3),parts=io.number(e.gorilla.detached,0,31);
             if(io.apply){
                 const auto& d=g.defs[def];
+                e.anchoredTower=sp==bossEntity && sp>=0 && !std::strcmp(d.name,"boss_building_robot");
                 e.def=def;e.model=model;e.spawnEnt=sp;e.body.speedMul=d.speed;
+                if(sp>=0)for(const auto& src:g.spawnDefs)if(src.ent==sp){e.configureVariant(src.chain,false);break;}
                 e.state=awake;e.shotT=1.f;e.alt=2.f;e.empWake=wake;
                 e.gorilla.stage=GorillaDamage::Event(stage);e.gorilla.detached=uint8_t(parts);
                 g.setAnim(e,awake?d.run:d.idle,true);

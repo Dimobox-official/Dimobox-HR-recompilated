@@ -73,5 +73,5 @@ int main(){
         }
     }
     assert(SbLayout(0,0).hit(0,0)==-1);
-    std::puts("Sandbox pointer tests passed, including menu capture, 9 tabs, 9 tiles and Close.");
+    std::puts("Sandbox pointer tests passed, including menu capture, 11 tabs, 9 tiles and Close.");
 }

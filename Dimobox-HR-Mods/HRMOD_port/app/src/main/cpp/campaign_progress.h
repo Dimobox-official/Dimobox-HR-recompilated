@@ -30,13 +30,15 @@ struct Progress {
     unsigned completed=0;
     int xp=0;
     std::array<int,3> tier{};
+    int suit=1;
     bool valid() const {
         if(chapter < -1 || chapter>=chapterCount || completed>=(1u<<chapterCount) || xp<0 || xp>100000000) return false;
+        if(suit<1 || suit>32767 || !(suit&1))return false;
         for(auto v:tier) if(v<0 || v>4) return false;
         return true;
     }
     bool operator==(const Progress& o) const {
-        return chapter==o.chapter && completed==o.completed && xp==o.xp && tier==o.tier;
+        return chapter==o.chapter && completed==o.completed && xp==o.xp && tier==o.tier && suit==o.suit;
     }
 };
 
@@ -55,6 +57,7 @@ struct ProgressStore {
         char buf[192];
         std::snprintf(buf,sizeof buf,"HRP1 %u %d %u %d %d %d %d",rev,p.chapter,p.completed,p.xp,p.tier[0],p.tier[1],p.tier[2]);
         std::string prefix(buf);
+        if(p.suit!=1)prefix+=" S"+std::to_string(p.suit);
         std::snprintf(buf,sizeof buf," %08x\n",unsigned(checksum(prefix)));
         return prefix+buf;
     }
@@ -70,6 +73,7 @@ struct ProgressStore {
             std::fclose(file);
             Progress p; unsigned rev=0;
             if(len>=192 || std::sscanf(buf,"HRP1 %u %d %u %d %d %d %d",&rev,&p.chapter,&p.completed,&p.xp,&p.tier[0],&p.tier[1],&p.tier[2])!=7) continue;
+            if(auto s=std::string(buf).find(" S");s!=std::string::npos && std::sscanf(buf+s+2,"%d",&p.suit)!=1)continue;
             if(rev%2!=slot || !p.valid() || rev<=generation || rev>=0x7fffffffu || encode(rev,p)!=std::string(buf,len)) continue;
             last=p; generation=rev;
         }

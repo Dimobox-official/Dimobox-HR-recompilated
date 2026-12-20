@@ -476,6 +476,16 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
             const int index=std::clamp(info.upgrade-1,0,44), tier=index%3;
             const auto group=std::wstring(groups[index/15][en])+L"   /   "+std::to_wstring(info.skillPoints)+(en?L" points":L" очков");
             auto name=std::wstring(names[index/3][en])+(tier?(en?L"   /   Upgrade ":L"   /   Улучшение ")+std::to_wstring(tier):L"");
+            if(index>=30){
+                static constexpr const wchar_t* suit[][2]={
+                    {L"Направление урона",L"Damage direction"},{L"Радар врагов",L"Enemy radar"},{L"Радар опыта",L"XP radar"},
+                    {L"Режим G.O.D.",L"G.O.D. mode"},{L"Защита G.O.D.",L"G.O.D. resistance"},{L"Время G.O.D.",L"G.O.D. duration"},
+                    {L"Запас здоровья",L"Health capacity"},{L"Эффект аптечек",L"Health pickups"},{L"Сопротивление урону",L"Damage resistance"},
+                    {L"Запас энергии",L"Energy capacity"},{L"Энергия из предметов",L"Energy pickups"},{L"Регенерация энергии",L"Energy recharge"},
+                    {L"Ёмкость щита",L"Shield capacity"},{L"Скорость зарядки щита",L"Shield recharge"},{L"Задержка зарядки щита",L"Shield delay"}
+                };
+                name=suit[index-30][en];
+            }
             const wchar_t* status=info.terminal==2?(en?L"Install for 1 point?   A / RT   Yes     B   Back":L"Установить за 1 очко?   A / курок   Да     B   Назад"):
                 info.upgradeStatus==3?(en?L"Installed":L"Установлено"):
                 info.upgradeStatus==2?(en?L"A / RT   Install for 1 point":L"A / курок   Установить за 1 очко"):

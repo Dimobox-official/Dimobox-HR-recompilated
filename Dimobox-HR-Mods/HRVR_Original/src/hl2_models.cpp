@@ -2,6 +2,7 @@
 // Uses the player's existing view pack. No Valve assets are embedded here.
 #include "hl2_models.hpp"
 #include "archive.h"
+#include "dds.h"
 #include "tracking.hpp"
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -203,6 +204,39 @@ bool load(ID3D11Device* device,const Archives& a,Gun& gun,const Profile& spec,
     return SUCCEEDED(device->CreateBuffer(&b,&data,&gun.vertices));
 }
 
+bool loadTool(ID3D11Device* device,const Archives& a,Gun& gun,int id){
+    Reader in; unsigned parts=0;
+    const char* path=id==1?"data/dimobox/gmod/phys.dms":"data/dimobox/gmod/tool.dms";
+    if(!a.read(path,in.bytes)||in.bytes.size()<8||in.bytes.size()>(24u<<20)||std::memcmp(in.bytes.data(),"DMS1",4))return false;
+    in.cursor=4;
+    if(!in.read(parts)||parts!=(id==1?2u:5u))return false;
+    std::vector<Vertex> vertices;
+    for(unsigned i=0;i<parts;i++){
+        unsigned n=0,size=0;
+        if(!in.read(n)||!in.read(size)||!n||n%3||n>maxVerts-vertices.size()||size<128||size>(8u<<20))return false;
+        Part part;part.first=UINT(vertices.size());part.vertices=n;
+        for(unsigned j=0;j<n;j++){
+            float v[8]; if(!in.read(v))return false;
+            for(float q:v)if(!(std::abs(q)<1000.f))return false;
+            Vertex out{};
+            std::memcpy(out.skin.p,v,12);std::memcpy(out.skin.n,v+3,12);std::memcpy(out.uv,v+6,8);
+            out.skin.weight[0]=1;vertices.push_back(out);
+        }
+        auto p=in.take(size);Image img;
+        if(!p || !decodeDDS(std::vector<uint8_t>(p,p+size),img,2048))return false;
+        for(size_t j=3;j<img.rgba.size();j+=4)img.rgba[j]=255;
+        if(!upload(device,img.rgba.data(),img.w,img.h,part.map))return false;
+        gun.parts.push_back(std::move(part));
+    }
+    if(!in.done())return false;
+    gun.bones=gun.idle.frames=1;gun.idle.fps=1;gun.idle.pose.resize(1);
+    for(int k=0;k<3;k++)gun.idle.pose[0].row[k][k]=1;
+    D3D11_BUFFER_DESC b{};b.ByteWidth=UINT(sizeof(Vertex)*vertices.size());
+    b.Usage=D3D11_USAGE_IMMUTABLE;b.BindFlags=D3D11_BIND_VERTEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA data{vertices.data(),0,0};
+    return SUCCEEDED(device->CreateBuffer(&b,&data,&gun.vertices));
+}
+
 Bone lerp(const Bone& a,const Bone& b,float k) {
     Bone out;
     for(int r=0;r<3;++r) for(int c=0;c<4;++c)
@@ -317,7 +351,7 @@ bool compile(const char* name,const char* profile,ComPtr<ID3DBlob>& code) {
 } // namespace
 
 struct Hl2Models::State {
-    Gun guns[count+1];
+    Gun guns[count+1],tools[2];
     ComPtr<ID3D11VertexShader> vs,flashVS;
     ComPtr<ID3D11PixelShader> ps,flashPS;
     ComPtr<ID3D11InputLayout> layout;
@@ -363,11 +397,13 @@ bool Hl2Models::init(ID3D11Device* device,const char* dir) {
     state_.reset();
     if(!device || !dir) return false;
     Archives a;
-    if(!a.mountExtra(std::string(dir)+"/pc_arch_hl2view.bin")) return false;
+    bool arsenal=a.mountExtra(std::string(dir)+"/pc_arch_hl2view.bin");
+    bool tools=a.mountExtra(std::string(dir)+"/pc_arch_dimobox_gmtools.bin");
+    if(!tools && !arsenal)return false;
     auto s=std::make_unique<State>();
     ComPtr<ID3D11ShaderResourceView> armMap;
     int loaded=0;
-    for(int id=1;id<=count;++id) {
+    for(int id=1;arsenal && id<=count;++id) {
         Gun data;
         if(!load(device,a,data,profile[id],armMap)) {
             vrLog("HL2: invalid or missing model %s",profile[id].name);
@@ -376,7 +412,10 @@ bool Hl2Models::init(ID3D11Device* device,const char* dir) {
         ++loaded;
         s->guns[id]=std::move(data);
     }
-    if(!loaded) return false;
+    int imported=0;
+    for(int i=1;tools && i<=2;i++)if(loadTool(device,a,s->tools[i-1],i))++imported;
+    vrLog("GMod: %d/2 local tools with hands",imported);
+    if(!loaded && !imported) return false;
     D3D11_BUFFER_DESC b{};b.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     b.ByteWidth=sizeof(Transform);
     if(FAILED(device->CreateBuffer(&b,nullptr,&s->transform))) return false;
@@ -417,6 +456,9 @@ bool Hl2Models::init(ID3D11Device* device,const char* dir) {
     state_=std::move(s);
     return true;
 }
+bool Hl2Models::hasTool(int id) const {
+    return state_ && id>=1 && id<=2 && state_->tools[id-1].vertices;
+}
 bool Hl2Models::has(int id) const {
     return state_ && id>=1 && id<=count && state_->guns[id].vertices;
 }
@@ -434,12 +476,13 @@ tracking::Vec Hl2Models::laserOffset(int id) {
 }
 
 void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& info,bool srgb) {
-    const int id=info.hl2Weapon;
-    if(!ctx || !has(id) || info.terminal || unsigned(info.mainHand)>1) return;
+    const bool tool=info.flat && hasTool(info.sandboxTool);
+    const int id=tool?0:info.hl2Weapon;
+    if(!ctx || (!tool && !has(id)) || info.terminal || unsigned(info.mainHand)>1) return;
     const auto& hand=f.hand[info.mainHand];
     if(!info.flat && !hand.grip.ok) return;
     auto& s=*state_;
-    auto& gun=s.guns[id];
+    auto& gun=tool?s.tools[info.sandboxTool-1]:s.guns[id];
     auto& spec=profile[id];
     uint64_t now=info.hudTimeMs?info.hudTimeMs:GetTickCount64();
     s.update(info,now);
@@ -447,7 +490,7 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
     float age=std::max(0.f,info.shotAge);
     auto* action=&gun.idle;
     float frame=std::fmod(clock*action->fps,float(std::max(1u,action->frames-1)));
-    if(info.reloadProgress>=0 && gun.reload.frames) {
+    if(!tool && info.reloadProgress>=0 && gun.reload.frames) {
         action=&gun.reload;
         frame=std::clamp(info.reloadProgress,0.f,1.f)*(action->frames-1);
     } else if(age<gun.fire.duration()) {
@@ -470,7 +513,11 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
     t.heat=(id<=5||id==7)&&action==&gun.fire?std::max(0.f,1.f-age/.069f):0.f;
     t.size=id==5||id==7?.126f:.081f;
     const auto tip=apply(s.pose[spec.root],spec.tip);
-    if(info.flat) {
+    if(tool) {
+        t.flat=1.f;t.heat=0;
+        t.x={1,0,0};t.y={0,0,-1};t.z={0,1,0};
+        t.origin={.136f+.006f*std::sin(s.phase)*s.speed,-.079f+.004f*std::cos(s.phase*2)*s.speed,-.39f};
+    } else if(info.flat) {
         // Source (+X forward, +Y left, +Z up) to the flat eye. Match the
         // port's sway and gait without injecting that motion into OpenXR.
         const float side=std::sin(s.phase-.22f)*s.speed;

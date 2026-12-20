@@ -1,5 +1,7 @@
 # Dimobox HR Redux
 
+**[Beta 44 для Android ARM64 и Windows x64](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/beta44-android)** · [Радар, терминал и управление](BETA44.md)
+
 **Beta 42 · предварительная сборка**  [Android ARM64](https://github.com/Dimobox-official/DimoboxHRRedux/releases/download/beta42-android/DimoboxHRRedux_beta42_arm64_debug.apk) · [Все платформы](https://github.com/Dimobox-official/DimoboxHRRedux/releases/tag/beta42-android) · [Погода, джип и обзор персонажа](BETA42.md)
 
 **Beta 41 · предварительная сборка**  [Android ARM64](https://github.com/Dimobox-official/DimoboxHRRedux/releases/download/beta41-android/DimoboxHRRedux_beta41_arm64_debug.apk) · [Все платформы](https://github.com/Dimobox-official/DimoboxHRRedux/releases/tag/beta41-android) · [Физика предметов, Flatgrass и управление](BETA41.md)

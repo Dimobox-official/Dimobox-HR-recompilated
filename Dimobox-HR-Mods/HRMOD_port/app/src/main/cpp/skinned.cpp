@@ -306,6 +306,16 @@ bool SkinnedModel::load(const Archives& A, const std::string& base, const std::s
     }
     for (auto& s : subs) {   // светящиеся части оружия NRG: FX_1_sphere_mesh..FX_5_torus_knot_mesh, FX_refraction_sphere_mesh
         std::string ln = lower(s.name);
+        // Per-instance draw masks for the three boss rigs. Preserve other actors'
+        // shared index buffers when one loses its armour or raises a shield.
+        if(base=="data/characters/boss/atlas/atlas" || base=="data/characters/boss/building_robot/building_robot" ||
+           base=="data/dlc1_characters/jet_robot/jet_robot"){
+            if(ln=="mesh_shield" || ln.rfind("tarcza",0)==0)s.part=128;
+            else if(ln.find("armor")!=std::string::npos){
+                if(ln.rfind("mesh_l_",0)==0 || ln.rfind("mesh_armor_l_",0)==0)s.part=32;
+                if(ln.rfind("mesh_r_",0)==0 || ln.rfind("mesh_armor_r_",0)==0)s.part=64;
+            }
+        }
         if (ln.rfind("fx_", 0) != 0) continue;
         bool refr = ln.find("refraction") != std::string::npos;
         s.fx = refr ? 2 : 1;

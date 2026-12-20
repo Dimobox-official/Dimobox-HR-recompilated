@@ -17,6 +17,7 @@ class Controls {
     tracking::Turn turning;
     mods::Audio audio;
     bool ownedWheel=false,previousCustom[WeaponCatalog::limit]{},keyLatch=false;
+    int selectedTool=0;
     int customKeys[WeaponCatalog::limit]{};
     WeaponCatalog catalog;
     ULONGLONG lastCatalog=0;

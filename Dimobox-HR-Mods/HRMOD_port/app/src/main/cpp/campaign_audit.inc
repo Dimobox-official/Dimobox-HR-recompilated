@@ -289,6 +289,27 @@ struct RouteGraph {
         bool ground=floor(p[0],p[1],p[2]+.8f,p[2]-5.f);
         for(int i=0;i<int(w.ents.size());i++)object(i);
         for(const auto& d:w.doors)door(d);
+#ifdef HR_CAMPAIGN_BOSS
+        // Model the two all-clear barriers driven by Checkpoint::checkJet.
+        if(Checkpoint::jetSpawn>=0 && map=="dlc1_boss_arena"){
+            int source=id(Checkpoint::jetStart,"activate");
+            auto wave=[&](std::initializer_list<const char*> names,const char* event){
+                const int cleared=id(Checkpoint::jetStart,event);
+                nodes[cleared].need=int(names.size());
+                for(const char* name:names){
+                    int actor=w.named(name);
+                    if(actor<0)continue;
+                    edge(source,actor,"activate");
+                    edge(id(actor,"OnChildrenDeath"),Checkpoint::jetStart,event);
+                }
+                source=cleared;
+            };
+            wave({"pass2_r1_spawn_000","pass2_l1_spawn_000","pass2_l2_spawn_000","pass2_r2_spawn_000"},"first-clear");
+            wave({"pass2_door_spawn_lucio_000","pass2_door_spawn_lucio_001","pass2_door_spawn_lucio_002"},"second-clear");
+            edge(source,Checkpoint::jetSpawn,"activate");
+            edge(id(Checkpoint::jetSpawn,"OnChildrenDeath"),Checkpoint::jetExit,"activate");
+        }
+#endif
         traverse();
         int exits=0,reached=0,transitions=0,saves=0,reachableSaves=0,openable=0;
         int orphan=0,blockedCounters=0,missingLive=0,buttons=0,usable=0;

@@ -281,14 +281,15 @@ static void vrSetHand(App& a, int i, const float* curl) {
 // ---------------- игра ----------------
 static HudState vrHudState(App& a) {
     Game& g = a.game; HudState hs;
-    hs.health = g.health; hs.healthMax = Game::healthMax; hs.shield = g.armor; hs.shieldMax = Game::armorMax;
+    hs.health = g.health; hs.healthMax = g.maxHealth(); hs.shield = g.armor; hs.shieldMax = g.maxArmor();
+    g.fillRadar(hs,a.player.pos,a.yaw);
     hs.ammo = g.ammo(); hs.hitMark = g.hitMark; hs.hurt = g.hurt;
     hs.energy = g.ammoFrac();
     hs.energyWeapon = g.weapon() == 1; hs.weaponIcon = g.modeIndex(); hs.modeShow = g.modeShowT; hs.reload = g.reloadFrac();
     hs.sprint = 1;
     hs.scan = g.scan.on; hs.scanT = g.scan.t; hs.scanType = g.scan.type;
     hs.scanHp = g.scan.hp; hs.scanShield = g.scan.shield; hs.scanDist = g.scan.dist; hs.scanDanger = g.scan.danger;
-    hs.xp = fmodf(g.xp, 1000.f) / 1000.f;
+    hs.xp = std::min(1.f,g.xp/100.f);
     return hs;
 }
 static const std::string& vrModeName(App& a, int gun, int k) {
@@ -368,9 +369,12 @@ static bool vrGameUpdate(App& a, float dt) {
         v.origin[0] = a.player.pos[0] - hl[0]; v.origin[1] = a.player.pos[1] - hl[1]; v.origin[2] = a.player.pos[2];
         LOGI("vr: уровень, комната повёрнута на %.0f°", v.yaw * 57.3f);
     }
+    // Menus return before movement. Sample buttons here even in the campaign.
+    if(!a.sb.active)vrReadHands(dt);
     vrLocal(f.head.p, v.headL);
     VrHW& L = v.h[0]; VrHW& R = v.h[1];
     // быстрое меню (Menu на левом контроллере): пауза, центр, режимы хода и поворота, главное меню
+#include "vr_terminal_input.inc"
     if (L.menuP) {
         v.quick = !v.quick; v.quickSel = -1;
         if (v.quick) {
@@ -545,7 +549,7 @@ static bool vrGameUpdate(App& a, float dt) {
     v.origin[0] = a.player.pos[0] - v.headL[0]; v.origin[1] = a.player.pos[1] - v.headL[1]; v.origin[2] = a.player.pos[2];
     vrPos(f.head.p, v.headW);
     // Sandbox input edges were already sampled before movement.
-    vrReadHands(a.sb.active?0.f:dt,a.sb.active);
+    vrReadHands(0.f,true);
     memcpy(a.cam, v.headW, 12);
 
     // 5) руки: кобуры, хват, предметы
@@ -895,7 +899,7 @@ static bool vrGameUpdate(App& a, float dt) {
         Checkpoint::tick(a);
         a.useEnt = a.world.usable(v.headW, hf);
         for (int i = 0; i < 2 && a.useEnt < 0; i++) if (v.h[i].ok && v.hold[i] == 0) a.useEnt = a.world.usable(v.h[i].ap, v.h[i].aF);
-        if (a.useEnt >= 0 && (L.b1P || ((v.hold[0] == 0 && L.trigP) || (v.hold[1] == 0 && R.trigP)))) { a.world.use(a.useEnt); vrHaptic(L.b1P ? 0 : (v.hold[0] == 0 && L.trigP ? 0 : 1), 0.3f, 0.04f); }
+        if (a.useEnt >= 0 && (L.b1P || ((v.hold[0] == 0 && L.trigP) || (v.hold[1] == 0 && R.trigP)))) { useInteract(a); vrHaptic(L.b1P ? 0 : (v.hold[0] == 0 && L.trigP ? 0 : 1), 0.3f, 0.04f); }
     }
     // 11) игра
     a.mixer.listener(v.headW, hf);
@@ -1121,6 +1125,7 @@ static void vrGameRender(App& a, float dt) {
                 vrText(a, E, vrModeName(a, nrg, i), c, Rr, Uu, x, y - 0.008f, 0.016f, 1, 1, 1, sel ? 1.f : 0.65f);
             }
         }
+#include "vr_terminal_draw.inc"
         if (v.quick) {   // быстрое меню
             vrPanel(a, E, v.qPos, v.qR, v.qU, 0.27f, 0.27f, 0.95f);
             const bool en = a.menu.flags.lang != 0;

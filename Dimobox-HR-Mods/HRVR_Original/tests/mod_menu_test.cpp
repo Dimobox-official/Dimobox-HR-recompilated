@@ -140,6 +140,8 @@ int main(int argc,char** argv) {
     nav(true);nav(true);nav(true);nav(false);
     assert(!ui.open()&&opts.map==6);opts.map=0;
     opts.reduxMaps=false;
+    opts.range=true;click(1220,805);click(660,613);assert(opts.map==7&&!ui.open());
+    opts.map=0;opts.range=false;
     click(1188,726);assert(ui.open());
     opts.scripts={{L"Dark city",true},{L"Режим призрака",false},{L"Skyline",false},
         {L"Резерв",true},{L"Мод с очень длинным именем, которое не должно наползать на соседний текст",false}};
@@ -222,7 +224,9 @@ int main(int argc,char** argv) {
     vr=false;
     inGame(true);hit(330,271);image(9);
     hit(770,215);assert(opts.spawn==8&&!ui.open());opts.spawn=0;
-    inGame(true);hit(770,596);assert(opts.spawn==14&&!ui.open());opts.spawn=0;
+    inGame(true);hit(770,565);assert(opts.spawn==14&&!ui.open());opts.spawn=0;
+    inGame(true);hit(770,618);assert(opts.spawn==22&&!ui.open());opts.spawn=0;
+    inGame(true);hit(770,681);assert(opts.spawn==23&&!ui.open());opts.spawn=0;
     inGame(true);assert(ui.open());
     hit(330,310);hit(770,215);assert(opts.spawn==17&&!ui.open());opts.spawn=0;
     inGame(true);hit(770,464);assert(opts.spawn==21&&!ui.open());opts.spawn=0;

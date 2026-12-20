@@ -26,6 +26,8 @@ static float frand() { return (float)rand() / (float)RAND_MAX; }
 static float frnd(float a, float b) { return a + (b - a) * frand(); }
 static const float MODEL_YAW = -1.5707963f;   // модели смотрят вдоль +Y, а yaw = 0 — вдоль +X
 
+#include "enemy_roster.inc"
+
 static float clipLen(const Clip* c) { return c && c->frames > 1 ? (c->frames - 1) * c->frameDur : 0.5f; }
 
 static GLuint loadTex(const Archives& A, const std::string& name) {
@@ -165,7 +167,9 @@ bool Game::init(const Archives& A, Mixer* mixer, Scripts* S) {
     lib.open(A, {"player", "player_comp", "footsteps", "character_bird", "character_bird_comp_ad", "character_gorilla", "placeable_comp", "character_biomech", "placeable", "placeable_comp_ad", "dlc1_character_levi", "character_human", "character_human_2", "player_upd", "gui_sfx"});
     auto G = [&](const char* bank, const char* prefix) { Sfx f; f.v = lib.group(bank, prefix); return f; };
     snd.fireLoop = G("player_comp", "minigun_v3_stereo");
-    snd.dash = G("player", "hero-jump_up");
+    snd.dash = G("player_upd", "player_dash_");
+    LOGI("dash: player_upd/footsteps/dash variants=%zu",snd.dash.v.size());
+    if(!snd.dash.ok())snd.dash=G("player","hero-jump_up");
     snd.landHard = G("player_comp", "hero-jump_land_hurt");       // player/weapons/automatic/minigun1
     snd.fireTail = G("player_comp", "minigun_tail");
     snd.afterFire = G("player", "after_fire_3.L");              // automatic_after_fire
@@ -269,6 +273,7 @@ bool Game::init(const Archives& A, Mixer* mixer, Scripts* S) {
         {"data/characters/man/zombies", {}, {"fatty", "fatty_leg_l", "fatty_leg_r", "fatty_arm_l", "fatty_arm_r"}},   // 13
         {"data/dlc1_characters/levi/levi", {}, {"body", "minigun", "wing"}},                   // 14 levi_gunner
         {"data/dlc1_characters/levi/levi_launcher", {}, {"body", "launcher", "wing"}},         // 15 levi_fighter
+        {"data/characters/birds_bigger/birds_bigger", {}, {"body", "saw_heli", "legs2"}},
     };
     for (auto& m : ms) {
         std::unique_ptr<SkinnedModel> sm(new SkinnedModel());
@@ -299,7 +304,9 @@ bool Game::init(const Archives& A, Mixer* mixer, Scripts* S) {
             markGorillaParts(*sm);
             sm->markDebris(dn);
         }
-        models.push_back(std::move(sm));
+        // Same rig, separate visible parts. Preserve all saved model indices.
+        if(m.vers.size()>1 && m.vers[1]=="saw_heli")rotorSkin=std::move(sm);
+        else models.push_back(std::move(sm));
     }
     //             имя        мод  hp   скор   дальн урон удар  рад   рост  покой     бег            атака            смерть 1   смерть 2   удар         бомба
     defs.push_back({"bird_saw", 0, 70, 1.25f, 2.2f, 12, 0.45f, 0.5f, 1.4f, "idle_01", "run_fast_04", "saw_attack_01", "death_l", "death_r", "hit_front", false});
@@ -346,12 +353,13 @@ bool Game::init(const Archives& A, Mixer* mixer, Scripts* S) {
     defs.back().neutral = true; defs.back().sfx = 5; defs.back().xp = 0; defs.back().drops = 0;
     models.emplace_back(new SkinnedModel());
 
+    extendRoster();
     // Scale once when loading definitions. Spawn, scanner and scripted hits see the same maximum.
     const char* profile = std::getenv("HR_BALANCE");
     const std::string balance = profile ? profile : "redux";
     const bool classic = balance=="classic", story = balance=="story", challenge = balance=="challenge";
     for (auto& d : defs) {
-        if (d.neutral) continue;
+        if (d.neutral || isMajor(d)) continue;
         const float hpScale = classic ? 1.f : story ? .80f : challenge ? 1.10f : d.hp>=300 ? .94f : 1.f;
         const float hitScale = classic ? 1.f : story ? .68f : challenge ? 1.15f : .94f;
         // The armored melee template has 600 HP. Keep the explicit classic profile intact.
@@ -380,6 +388,7 @@ bool Game::init(const Archives& A, Mixer* mixer, Scripts* S) {
         boneHead = bodyModel.bone("Head"); boneHand = bodyModel.bone("RightHandSlot");
         LOGI("player body: bones %zu, head %d, hand %d, landing clip %s", bodyModel.sk.names.size(), boneHead, boneHand, landClip ? "ok" : "missing");
         if (!landClip || boneHead < 0 || boneHand < 0) landClip = nullptr;
+        cacheLocomotion(A);
     } else LOGI("player body failed: %s", bodyModel.error.c_str());
     swordOk = sword.load(A, "data/weapon/player/sword/sword_energetic");
     if (!swordOk) LOGI("sword failed: %s", sword.error.c_str());
@@ -666,7 +675,15 @@ void Game::playStep() {
 }
 
 void Game::hurtPlayer(float dmg, const float* from) {
-    if (!god) { float ab = std::min(armor, dmg * 0.6f); armor -= ab; health -= dmg - ab; }
+    if (!god) {
+        shieldDelay=installed(14)?2.f:4.f;
+        if(installed(8))dmg*=.8f;
+        if(suitTime>0 && installed(4))dmg*=.5f;
+        float ab=std::min(armor,dmg*.6f);armor-=ab;health-=dmg-ab;
+        if(health>0 && health<maxHealth()*.2f && installed(3) && suitCooldown<=0){
+            suitTime=installed(5)?15.f:10.f;suitCooldown=60;
+        }
+    }
     playerHit(dmg, from);
 }
 
@@ -1176,6 +1193,30 @@ void Game::damageEnemy(Level& lvl, int i, float dmg, const float* at3, bool heav
     Enemy& e = enemies[i];
     lvlGore = &lvl;
     if (e.state == 4 || (defs[e.def].sfx == 1 && e.hp <= 0.f)) return;
+    if(isMajor(defs[e.def])){
+        if(e.shieldTime>0 && e.guard>0){
+            float absorbed=std::min(e.guard,dmg*.85f);
+            e.guard-=absorbed;dmg-=absorbed;
+        }
+        const bool jet=!std::strcmp(defs[e.def].name,"jet_robot");
+        if(e.empLeft>0 && jet)dmg*=2.f;
+        if(at3 && !e.anchoredTower && (jet || !std::strcmp(defs[e.def].name,"boss_atlas"))){
+            const auto& d=defs[e.def];
+            float across=(at3[0]-e.body.pos[0])*std::sin(e.yaw)-(at3[1]-e.body.pos[1])*std::cos(e.yaw);
+            if(std::abs(across)>d.radius*.22f){
+                int side=across>0.f;uint8_t plate=uint8_t(32u<<side);
+                if(e.lostArmor&plate)dmg*=1.3f;
+                else if((e.armorHit[side]+=dmg)>=(jet?150.f:600.f)){
+                    e.lostArmor|=plate;
+                    spawnExplosion(lvl.col,at3,1.3f,false);
+                    if(!jet && e.state!=5)setAnim(e,side?"hit_leg_right":"hit_leg_left",false);
+                }
+            }
+        }
+        e.hp-=dmg;e.flash=1;hitMark=.15f;
+        if(e.hp<=0){e.empLeft=0;finishEnemy(lvl,e,dmg,heavy);}
+        return;
+    }
     e.hp -= dmg; e.flash = 1; hitMark = 0.15f;
     if (at3 && lastEye[2] > -1e8f) {   // направление выстрела — для толчка трупа
         float d[3] = {at3[0] - lastEye[0], at3[1] - lastEye[1], at3[2] - lastEye[2]};
@@ -1226,6 +1267,8 @@ void Game::damageEnemy(Level& lvl, int i, float dmg, const float* at3, bool heav
 }
 
 // поза тела на время t: C — camera_attachment (кость Head + смещение из player.hkt), G — RightHandSlot (right_weapon)
+#include "locomotion.inc"
+
 void Game::landPose(float t, float* C, float* G) {
     static const float CAM_ATT[16] = {0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0.03f, 0.1f, 0, 1};
     landClip->sample(t, false, bodyModel.sk, pose);
@@ -1268,7 +1311,7 @@ static GLuint splitFor(SkinnedModel& m, const Ragdoll& r) {
 }
 
 void Game::startRagdoll(Enemy& e) {
-    if(std::strcmp(defs[e.def].name,"boss_building_robot")==0||std::strcmp(defs[e.def].name,"boss_atlas")==0)return;
+    if(isMajor(defs[e.def]))return;
     if (defs[e.def].fly) return;   // levi_death_corkscrew: падает штопором и взрывается (updateFlyer)
     SkinnedModel& m = *models[e.model];
     if (e.clip) e.clip->sample(e.animT, e.loop, m.sk, pose); else pose = m.sk.ref;
@@ -2750,6 +2793,7 @@ void Game::drawWorldFx(const float* VP, const float* cam, const float* R, const 
         if (l < 0.5f) continue;
         // летящий отрезок: голова движется от ствола к цели
         float head = std::min(1.f, (1 - k) * 1.6f + 0.25f), tailT = std::max(0.f, head - 14.f / l);
+        if(t.laser){head=1;tailT=0;}
         // концы не ближе 1 м к камере: иначе отрезок уходит за ближнюю плоскость и проекция растягивает его
         // в полосу через весь экран (выстрел в упор в стену, пуля врага, попавшая в игрока)
         {
@@ -2758,6 +2802,7 @@ void Game::drawWorldFx(const float* VP, const float* cam, const float* R, const 
             float D = B * B - 4 * A * C;
             if (D > 0) {   // участок отрезка внутри сферы 1 м вокруг камеры: [t0, t1]
                 float sq = sqrtf(D), t0 = (-B - sq) / (2 * A), t1 = (-B + sq) / (2 * A);
+                if (t.laser && tailT<t0 && head>t0) head=t0;
                 if (tailT >= t0 && tailT < t1) tailT = t1;
                 if (head > t0 && head <= t1) head = t0;
                 if (head - tailT < 0.02f || (tailT < t0 && head > t1)) continue;
@@ -2770,7 +2815,10 @@ void Game::drawWorldFx(const float* VP, const float* cam, const float* R, const 
         float sl = sqrtf(sd[0] * sd[0] + sd[1] * sd[1] + sd[2] * sd[2]);
         if (sl < 1e-5f) continue;
         for (int j = 0; j < 3; j++) ay[j] = sd[j] / sl * 0.04f;
-        fxQuad(c, ay, ax, wfxTex[4], 1.8f, 1.4f, 0.9f, 0.9f * k);
+        if(t.laser){
+            for(float& w:ay)w*=t.laser==1?.38f:1.55f;
+            fxQuad(c,ay,ax,wfxTex[4],2.7f,t.laser==1?.06f:.45f,.06f,t.laser==1?.65f:1.f);
+        }else fxQuad(c, ay, ax, wfxTex[4], 1.8f, 1.4f, 0.9f, 0.9f * k);
     }
     glBindVertexArray(0);
     glDepthMask(GL_TRUE); glDisable(GL_BLEND);
@@ -2977,6 +3025,7 @@ void Game::spawnExplosion(const Collision& col, const float* p, float radius, bo
 }
 
 void Game::startLevel(const std::vector<SpawnInfo>& spawns, const std::vector<PickupInfo>& items, const std::vector<PickupInfo>& drops) {
+    playerAnimations.stop();playerInteraction.clear();
     avatar.reset(); avatarView = 0; avatarExternalItem = false;
     avatarItem.close(mix); avatarItemId.clear(); avatarInventory={}; avatarBolts.clear();
     enemies.clear(); eshots.clear(); escapes.clear();
@@ -2991,11 +3040,24 @@ void Game::startLevel(const std::vector<SpawnInfo>& spawns, const std::vector<Pi
     projLvl = nullptr;
     stopSounds();
     projs.clear(); arcs.clear();
+    suitTime=suitCooldown=shieldDelay=0;
     kills = 0; health = maxHealth(); armor = 0; ep1 = ep1Max; ep2 = ep2Max; hurt = 0; picked = 0;
     pickups.clear();
     for (auto& it : items) { Pickup p; p.info = it; p.active = true; pickups.push_back(p); }
     for (auto& it : drops) { Pickup p; p.info = it; p.active = false; pickups.push_back(p); }
+    pendingDrones=0;
+    for(int j=0;j<extraCount && baseRoster+j<defs.size();j++){
+        auto& m=models[defs[baseRoster+j].model];
+        if(m->vao){m->destroy();m.reset(new SkinnedModel());}
+    }
     spawnDefs = spawns; worldEv.clear();
+#ifdef HR_PC
+    if(getenv("HR_SMOKE") && getenv("HR_ROSTER_AUDIT")){
+        std::set<std::string> seen;
+        for(const auto& s:spawnDefs)if(seen.insert(s.chain).second)LOGI("roster chain: %s",s.chain.c_str());
+        if(spawns.empty())for(int j=0;j<extraCount;j++)loadExtra(int(baseRoster)+j);
+    }
+#endif
     for (auto& s : spawns) if (s.ent < 0) addEnemy(s, s.pos, -1, false);   // остальные — когда World включит их точку
     total = (int)std::count_if(enemies.begin(), enemies.end(), [&](const Enemy& e) { return !defs[e.def].neutral; });
     LOGI("enemies: %d of %zu spawn points; pickups %zu, drop pool %zu", total, spawns.size(), items.size(), drops.size());
@@ -3106,6 +3168,13 @@ bool Game::update(const Archives& A, Level& lvl, Player& pl, const float* eye, c
             else fire = false;
         }
     }
+    suitTime=std::max(0.f,suitTime-dt);
+    suitCooldown=std::max(0.f,suitCooldown-dt);
+    shieldDelay=std::max(0.f,shieldDelay-dt);
+    if(installed(12) && shieldDelay==0)armor=std::min(maxArmor(),armor+dt*(installed(13)?15:8));
+    if(installed(11) && !fire){
+        ep1=std::min(ep1Max,ep1+dt*4);ep2=std::min(ep2Max,ep2+dt*4);
+    }
     painT -= dt; noAmmoT -= dt;
     hurt = std::max(0.f, hurt - dt * 1.5f);
     muzzle = std::max(0.f, muzzle - dt * 12.f);
@@ -3151,7 +3220,7 @@ bool Game::update(const Archives& A, Level& lvl, Player& pl, const float* eye, c
     }
     parts.erase(std::remove_if(parts.begin(), parts.end(), [](const Particle& q) { return q.life <= 0; }), parts.end());
     for (auto& t : tracers) t.life -= dt;
-    tracers.erase(std::remove_if(tracers.begin(), tracers.end(), [](const Tracer& t) { return t.life <= 0; }), tracers.end());
+    tracers.erase(std::remove_if(tracers.begin(), tracers.end(), [](const Tracer& t) { return t.laser || t.life <= 0; }), tracers.end());
     for (auto& l : dlights) l.life -= dt;
     dlights.erase(std::remove_if(dlights.begin(), dlights.end(), [](const DynLight& l) { return l.life <= 0; }), dlights.end());
     bloodT = std::max(0.f, bloodT - dt); dmgDirT = std::max(0.f, dmgDirT - dt);
@@ -3241,10 +3310,10 @@ bool Game::update(const Archives& A, Level& lvl, Player& pl, const float* eye, c
                       : n.rfind("levi", 0) == 0 ? "specter" : "unidentified";
             scan.hp = (int)(std::max(0.f, e.hp) / std::max(1.f, df.hp) * 100.f + 0.5f);
             bool gor = n.rfind("gorilla", 0) == 0;
-            scan.shield = gor ? 15 : n == "cyborg_heavy" ? 10 : 0;
+            scan.shield = isMajor(df)?(e.shieldTime>0?int(std::min(100.f,e.guard/6.f)):0):gor ? 15 : n == "cyborg_heavy" ? 10 : 0;
             float dx = e.body.pos[0] - eye[0], dy = e.body.pos[1] - eye[1], dz = e.body.pos[2] - eye[2];
             scan.dist = (int)(sqrtf(dx * dx + dy * dy + dz * dz) + 0.5f);
-            scan.danger = gor ? 3 : n.rfind("cyborg", 0) == 0 || n.rfind("levi", 0) == 0 ? 2 : 1;
+            scan.danger = (gor || isMajor(df)) ? 3 : n.rfind("cyborg", 0) == 0 || n.rfind("levi", 0) == 0 ? 2 : 1;
         }
     }
     syncProjMeshes(dt);
@@ -3387,6 +3456,16 @@ bool Game::update(const Archives& A, Level& lvl, Player& pl, const float* eye, c
     bool died = false;
     navBudget = 3;   // поисков пути за кадр
     bool justFired = lastShot <= dt * 1.01f;
+    if(pendingDrones>0){
+        for(int i=0;i<pendingDrones && enemies.size()<256;i++){
+            SpawnInfo spawn{};spawn.chain="atlas_drone|bird_saw";
+            float p[]={droneOrigin[0]+(i?2.f:-2.f),droneOrigin[1],droneOrigin[2]+.35f};
+            if(addEnemy(spawn,p,-1,true)){enemies.back().hp=36;++total;}
+        }
+        pendingDrones=0;
+    }
+    const float normalTime=dt;
+    if(suitTime>0)dt*=.4f;
     for (auto& e : enemies) {
         const EnemyDef& df = defs[e.def];
         const bool frozen = e.empLeft > 0.f && frozenByEmp(e, dt);
@@ -3399,7 +3478,12 @@ bool Game::update(const Archives& A, Level& lvl, Player& pl, const float* eye, c
         float dist = sqrtf(dx * dx + dy * dy + dz * dz);
         float hd = sqrtf(dx * dx + dy * dy);
         float zero[2] = {0, 0};
+if(sandboxNoTarget && e.hp>0 && (df.fly || isMajor(df))){
+            e.state=0;e.sees=false;e.seeT=0;e.burstLeft=0;
+            continue;
+        }
 #include "building_robot.inc"
+#include "boss_combat.inc"
         if (df.fly) { if (!frozen) updateFlyer(lvl, e, df, eye, dt); continue; }
         if (df.sfx == 1 && e.state != 4 && e.gorilla.stage != GorillaDamage::None && dt > 0.f)
             stepGorilla(lvl, e, dt);
@@ -3465,6 +3549,15 @@ bool Game::update(const Archives& A, Level& lvl, Player& pl, const float* eye, c
             updateConcreteMixer(e, col, pl.pos, dist, dt);
             continue;
         }
+        if(sandboxNoTarget && e.hp>0){
+            if(e.state!=0){
+                e.state=0;e.st=0;
+                setAnim(e,df.idle,true);
+            }
+            e.sees=false;e.seeT=0;
+            if(!df.fly)e.body.update(col,dt,zero,false,false);
+            continue;
+        }
         // видимость: луч от глаз врага до глаз игрока, раз в 0.25 с
         e.seeT -= dt;
         if (e.seeT <= 0 && dist < 45.f) {
@@ -3486,6 +3579,7 @@ bool Game::update(const Archives& A, Level& lvl, Player& pl, const float* eye, c
             continue;
         }
         float want = atan2f(dy, dx);
+#include "insect_combat.inc"
         const int fam = enemyFam(e.def);
         float steer[2] = {hd > 0.01f ? dx / hd : 0, hd > 0.01f ? dy / hd : 0};
         bool aimHold = df.shot && e.sees && dist < df.fireDist * 0.45f && dist > df.range * 1.3f;
@@ -3683,6 +3777,7 @@ bool Game::update(const Archives& A, Level& lvl, Player& pl, const float* eye, c
         }
     }
     // ---- предметы: подбираются, только если что-то дают (pickable.nut) ----
+    dt=normalTime;
     for (auto& p : pickups) {
         if (!p.active) continue;
         if (p.ttl > 0 && (p.ttl -= dt) <= 0) { p.active = false; lvl.setHidden(p.info.inst, true); continue; }
@@ -3690,10 +3785,10 @@ bool Game::update(const Archives& A, Level& lvl, Player& pl, const float* eye, c
         float dx = m[12] - pl.pos[0], dy = m[13] - pl.pos[1], dz = m[14] - pl.pos[2];
         if (dx * dx + dy * dy > 1.3f * 1.3f || dz < -1.0f || dz > 2.0f) continue;
         bool did = false;
-        if (p.info.hp > 0 && health < maxHealth()) { health = std::min(maxHealth(), health + p.info.hp); did = true; }
+        if (p.info.hp > 0 && health < maxHealth()) { health = std::min(maxHealth(), health + p.info.hp*(installed(7)?1.5f:1.f)); did = true; }
         if(local && avatarInventory.collect(std::max(p.info.ep1,p.info.ep2)))did=true;
-        if (p.info.ep1 > 0 && ep1 < ep1Max) { ep1 = std::min(ep1Max, ep1 + p.info.ep1); did = true; }
-        if (p.info.ep2 > 0 && ep2 < ep2Max) { ep2 = std::min(ep2Max, ep2 + p.info.ep2); did = true; }
+        if (p.info.ep1 > 0 && ep1 < ep1Max) { ep1 = std::min(ep1Max, ep1 + p.info.ep1*(installed(10)?1.5f:1.f)); did = true; }
+        if (p.info.ep2 > 0 && ep2 < ep2Max) { ep2 = std::min(ep2Max, ep2 + p.info.ep2*(installed(10)?1.5f:1.f)); did = true; }
         if (p.info.xp > 0) { xp += p.info.xp; did = true; }
         if (!did) continue;
         p.active = false; picked++;
@@ -3989,7 +4084,7 @@ void Game::draw(const Archives& A, const float* VP, const float* cam, const floa
         for (int i = 0; i < 6 && vis; i++) if (planes[i][0] * c[0] + planes[i][1] * c[1] + planes[i][2] * c[2] + planes[i][3] < -r) vis = false;
         float dx = c[0] - cam[0], dy = c[1] - cam[1];
         if (!vis || dx * dx + dy * dy > 90.f * 90.f) continue;
-        SkinnedModel& m = *models[e.model];
+        SkinnedModel& m = e.variant==Enemy::Rotor && rotorSkin && rotorSkin->vao ? *rotorSkin : *models[e.model];
         for (auto* batch = e.deb.get(); batch; batch = batch->previous.get()) {
             Enemy::Debris& D = *batch;
             static std::vector<float> mats; mats.resize(16 * D.idx.size());
@@ -4012,14 +4107,20 @@ void Game::draw(const Archives& A, const float* VP, const float* cam, const floa
         float tilt = e.state == 4 && !df.death1 ? std::min(1.45f, e.st * e.st * 4.f) : 0.f;
         float M[16]; enemyMatrix(e, M, tilt);
         if(std::strcmp(df.name,"boss_building_robot")==0){
-            std::memset(M,0,sizeof M);M[0]=M[5]=M[10]=M[15]=1.f;
+            if(e.anchoredTower){std::memset(M,0,sizeof M);M[0]=M[5]=M[10]=M[15]=1.f;}
+            else if(int bone=m.bone("pelvis");bone>=0){
+                auto* p=world.data()+16*bone+12;
+                for(int k=0;k<3;++k)M[12+k]-=M[k]*p[0]+M[k+4]*p[1]+M[k+8]*p[2];
+                M[14]+=df.height*.5f;
+            }
         }
         if (df.fly) M[14] += 2.6f;   // меш levi висит под корнем (кости -3.4..+0.7 м): поднять, чтобы тело было в pos..pos+height
-        rend.draw(m, M, pal, e.flash * 0.6f, false, 0, e.gorilla.detached);
+        const auto hiddenParts=isMajor(df)?uint8_t(e.lostArmor | ((e.shieldTime>0 && e.guard>0 && e.state!=4)?0:128)):e.gorilla.detached;
+        rend.draw(m, M, pal, e.flash * 0.6f, false, 0, hiddenParts);
         if (curGun == 1 && modes[1][curMode[1]].kind == 9 && e.state != 4) {   // plasma xray: враг виден сквозь стены
             GLint df0 = GL_LESS; glGetIntegerv(GL_DEPTH_FUNC, &df0);
             glDepthFunc(GL_GREATER); glDepthMask(GL_FALSE);
-            rend.draw(m, M, pal, 1.f, false, 0, e.gorilla.detached);
+            rend.draw(m, M, pal, 1.f, false, 0, hiddenParts);
             glDepthFunc(df0); glDepthMask(GL_TRUE);
         }
     }
@@ -4055,16 +4156,7 @@ void Game::drawWeapon(const Archives& A, float aspect, const float* eye, const f
     float gf[3], gu[3];   // ствол задирается на отдаче
     { float a = rc * 0.09f, ca = cosf(a), sa = sinf(a); for (int k = 0; k < 3; k++) { gf[k] = fwd[k] * ca + u[k] * sa; gu[k] = u[k] * ca - fwd[k] * sa; } }
     float gs[3] = {s[0], s[1], s[2]};
-    if (!vr) {
-        const float yawC = cosf(gaitYaw), yawS = sinf(gaitYaw);
-        const float rollC = cosf(gaitRoll), rollS = sinf(gaitRoll);
-        for (int k = 0; k < 3; ++k) {
-            const float tangent = gs[k] * yawC - gf[k] * yawS;
-            gf[k] = gf[k] * yawC + gs[k] * yawS;
-            gs[k] = tangent * rollC + gu[k] * rollS;
-            gu[k] = gu[k] * rollC - tangent * rollS;
-        }
-    }
+    swayAxes(gs,gf,gu);
     float M[16] = {gs[0], gs[1], gs[2], 0, gf[0], gf[1], gf[2], 0, gu[0], gu[1], gu[2], 0,
                    s[0] * ox + fwd[0] * oy + u[0] * oz, s[1] * ox + fwd[1] * oy + u[1] * oz, s[2] * ox + fwd[2] * oy + u[2] * oz, 1};
     float muzVP[16]; memcpy(muzVP, VP, 64);
@@ -4188,6 +4280,7 @@ void Game::destroy() {
     if (fxVao) glDeleteVertexArrays(1, &fxVao);
     fxProg = fxVbo = fxVao = 0; mfx.clear();
     for (auto& m : models) m->destroy();
+    if(rotorSkin){rotorSkin->destroy();rotorSkin.reset();}
     models.clear();
     for (int g = 0; g < 2; g++) { guns[g].destroy(); gunsOk[g] = false; }
     projs.clear(); arcs.clear();
@@ -4274,7 +4367,10 @@ bool Game::addEnemy(const SpawnInfo& s, const float* pos, int spawnEnt, bool awa
         // Two ordinary DLC wave templates contain the arena name. Match the
         // complete leaf token, never remap an arbitrary boss by substring.
         const auto end = c.find('|');
-        if (c.compare(0, end, "cyborg_boss_arena_1") == 0) d = 7; // extends dlc1_cyborg_light
+        int extra=extraEnemy(c);
+        if(extra>=0 && loadExtra(extra))d=extra;
+        else if(extra>=0 && (c.find('|')==std::string::npos || extra>=int(baseRoster)+10))return false;
+        else if (c.compare(0, end, "cyborg_boss_arena_1") == 0) d = 7; // extends dlc1_cyborg_light
         else if (c.compare(0, end, "levi_rocket_boss") == 0) d = 14; // extends levi_fighter
         else if (c.compare(0, end, "concrete_mixer") == 0) d = 15;
         else if (c.compare(0,end,"mid1_police_gunship")==0)
@@ -4283,6 +4379,7 @@ bool Game::addEnemy(const SpawnInfo& s, const float* pos, int spawnEnt, bool awa
         else if (has("levi_fighter")) d = 14;
         else if (has("levi")) d = has("levi_worker") ? -1 : 13;   // levi_gunner, dlc_levi, junkyard_levi...
         else if (has("bird_bomb")) d = 1;
+        else if (has("atlas_drone")) d=0;
         else if (has("stacker")) d = 3;
         else if (has("bird")) d = 0;
         else if (has("grenadier")) d = 5;
@@ -4308,7 +4405,8 @@ bool Game::addEnemy(const SpawnInfo& s, const float* pos, int spawnEnt, bool awa
         e.shotT = 0.5f + frand() * 1.5f;
         memcpy(e.body.pos, pos, 12);
         e.body.speedMul = defs[d].speed;
-        e.yaw = s.yaw; e.hp = defs[d].hp;
+        e.yaw = s.yaw; e.hp = has("atlas_drone")?36.f:defs[d].hp;
+        e.configureVariant(c,true);
         setAnim(e, defs[d].idle, true);
         e.animT = frand() * 3;
         e.spawnEnt = spawnEnt;
@@ -4316,6 +4414,8 @@ bool Game::addEnemy(const SpawnInfo& s, const float* pos, int spawnEnt, bool awa
         if (defs[d].neutral) LOGI("world: neutral %s at %.1f %.1f %.1f, hp %.0f", defs[d].name, pos[0], pos[1], pos[2], e.hp);
         else if (awake) LOGI("world: враг %s у %.1f %.1f %.1f", defs[d].name, pos[0], pos[1], pos[2]);
         if (awake) { e.state = 1; e.st = 0; setAnim(e, defs[d].run, true); }
+        if(awake && !s.plan && spawnEnt<0 && (e.variant==Enemy::DoorSaw || e.variant==Enemy::DoorLaser))
+            startSpecial(e,13,"spawn_door_grand_01",0,false);
         if (s.plan) buildPlan(e, *s.plan);
         if (awake && e.state == 1) at(voice(defs[d].sfx, 0), e.body.pos, 0.8f);
         enemies.push_back(e);
@@ -5314,8 +5414,11 @@ void Game::drawKatana(const float* VP, const float* s, const float* fwd, const f
     mat4Mul(&kWorld[16 * boneHead], CAM_ATT_K, C);
     mat4Inverse(C, Ci);
     // BK: локальные оси крепления камеры -> мир относительно глаза (вправо s, вперёд fwd, вверх u)
+    float rs[3],rf[3],ru[3];
+    for(int k=0;k<3;++k){rs[k]=s[k];rf[k]=fwd[k];ru[k]=u[k];}
+    swayAxes(rs,rf,ru);
     float BK[16] = {0};
-    for (int j = 0; j < 3; j++) for (int c = 0; c < 3; c++) BK[4 * j + c] = kAx[j] * s[c] + kAx[3 + j] * fwd[c] + kAx[6 + j] * u[c];
+    for (int j = 0; j < 3; j++) for (int c = 0; c < 3; c++) BK[4 * j + c] = kAx[j] * rs[c] + kAx[3 + j] * rf[c] + kAx[6 + j] * ru[c];
     for (int c = 0; c < 3; c++) BK[12 + c] = s[c] * bob[0] * 0.5f + fwd[c] * bob[1] * 0.5f + u[c] * bob[2] * 0.5f;
     BK[15] = 1;
     float Mb[16]; mat4Mul(BK, Ci, Mb);

@@ -230,6 +230,12 @@ int main(int argc,char** argv) {
     check(changed(render(),clear)>60000,"full wheel plus hands, holsters, wrist display");
     f.hand[0].grip.ok=f.hand[1].grip.ok=false;
     check(render()==clear,"tracking loss hides hands");
+    info=GloveInfo{};info.flat=true;info.sandboxTool=1;
+    auto phys=render();
+    info.sandboxTool=2;
+    auto tool=render();
+    check(changed(phys,clear)>2000 && changed(tool,clear)>1500 && changed(phys,tool)>300,"sandbox tools without imported models");
+    if(save){bitmap(phys,"build/gloves-phys.bmp");bitmap(tool,"build/gloves-tool.bmp");}
     UINT count=1;
     D3D11_VIEWPORT after{}; ctx->RSGetViewports(&count,&after);
     D3D11_PRIMITIVE_TOPOLOGY topology;

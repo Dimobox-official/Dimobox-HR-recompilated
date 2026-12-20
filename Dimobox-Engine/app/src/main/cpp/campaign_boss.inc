@@ -4,13 +4,70 @@
 static inline std::vector<int> lookTargets;
 static inline int bossEntity=-1,bossDefinition=-1;
 static inline float nextLook=0;
+static inline int jetSpawn=-1,jetStart=-1,jetExit=-1;
+static void checkJet(App& a){
+    if(jetSpawn<0)return;
+    auto& w=a.world;
+    auto& jet=w.ents[jetSpawn];
+    auto& phase=jet.counter;
+    if(!phase && jet.spawnTotal>0)phase=3;
+    if(!phase){
+        const int first=w.named("pass2_r1_spawn_000"),second=w.named("pass2_door_spawn_lucio_000");
+        if(second>=0 && w.ents[second].activations>0)phase=2;
+        else if(first>=0 && w.ents[first].activations>0)phase=1;
+    }
+    if(phase==4)return;
+    const char* first[]={"pass2_r1_spawn_000","pass2_l1_spawn_000","pass2_l2_spawn_000","pass2_r2_spawn_000"};
+    const char* second[]={"pass2_door_spawn_lucio_000","pass2_door_spawn_lucio_001","pass2_door_spawn_lucio_002"};
+    auto call=[&](const char* name,const char* func="Activate()"){
+        int i=w.named(name);if(i>=0)w.call(i,func);
+    };
+    auto clear=[&](auto& wave){
+        for(const auto* name:wave){
+            int id=w.named(name);
+            if(id>=0 && w.ents[id].spawnAlive>0)return false;
+        }
+        return true;
+    };
+    if(phase==0){
+        if(!w.ents[jetStart].active && !w.ents[jetStart].inside)return;
+        phase=1;for(auto* name:first)call(name);
+    }else if(phase==1){
+        if(!clear(first))return;
+        phase=2;for(auto* name:second)call(name);
+    }else if(phase==2){
+        if(!clear(second))return;
+        phase=3;
+        w.call(jetSpawn,"Activate()");
+        if(jet.spawnAlive>0){
+            call("spawnpoint_fat_boy_000");call("spawnpoint_fat_boy_001");
+            for(auto* name:{"pipe_01_chainspawn_000","pipe_02_chainspawn_000","pipe_03_chainspawn_000",
+                            "pipe_04_chainspawn_000","ba_r1_spawn_000","ba_l1_spawn_000"})call(name);
+        }
+    }else if(phase==3 && !jet.spawnAlive && (jet.spawnDone>0 || !jet.spawnTotal)){
+        phase=4;
+        call("music_boss_000","Deactivate()");
+        call("ba_objective_04_boss_end");call("boss_arena_end_city_01_a_000","SetVisible(true)");
+        call("door_grand_engine_000","Deactivate()");
+        call("door_grand_engine_000","SetVisible(false)");
+        int door=w.named("door_grand_engine_000");
+        if(door>=0 && a.level){
+            auto& e=w.ents[door];
+            if(e.inst>=0)a.level->setHidden(e.inst,true);
+            if(e.box>=0)a.level->col.enableBox(e.box,false);
+        }
+        w.call(jetExit,"Activate()");
+    }else return;
+    LOGI("jet encounter: phase=%d alive=%d defeated=%d",phase,jet.spawnAlive,jet.spawnDone);
+}
 
 static void bindBoss(App& a){
     auto& w=a.world;auto& g=a.game;
     lookTargets.clear();bossEntity=bossDefinition=-1;nextLook=0;
+    jetSpawn=jetStart=jetExit=-1;
     // Keep at most one map-specific skeleton. startLevel has released the
     // previous actors and their clip pointers before we reach this point.
-    if(!g.defs.empty()&&!g.models.empty()&&g.defs.back().model==int(g.models.size())-1&&
+    if(g.defs.size()>g.baseRoster+13&&!g.models.empty()&&g.defs.back().model==int(g.models.size())-1&&
        (std::strcmp(g.defs.back().name,"boss_atlas")==0||std::strcmp(g.defs.back().name,"boss_building_robot")==0||
         std::strcmp(g.defs.back().name,"mid1_police_gunship")==0)){
         g.models.back()->destroy();g.models.pop_back();g.defs.pop_back();
@@ -18,6 +75,25 @@ static void bindBoss(App& a){
     const int ch=chapter(a);
     if(ch<0)return;
     const std::string map=hr::chapterIds[ch];
+    if(map=="dlc1_boss_arena" && !a.menu.flags.noEnemies){
+        const int jet=w.named("phase2_spawnpoint_jet"),start=w.named("phase1"),exit=w.named("eol");
+        const int id=g.extraEnemy("jet_robot");
+        if(jet<0 || start<0 || exit<0 || w.named("trigger_ba_phase_1")<0 || !g.loadExtra(id))return;
+        jetSpawn=jet;jetStart=start;jetExit=exit;
+        w.ents[exit].active=false;
+        auto& e=w.ents[jet];e.kind=Ent::Spawn;e.actor=false;e.active=false;e.counter=0;e.lifetime=1;
+        auto original=w.spawnCall;
+        w.spawnCall=[&a,jet,original](int ent){
+            if(ent!=jet)return original?original(ent):0;
+            SpawnInfo s{};s.chain="jet_robot";s.ent=jet;
+            const auto* p=a.world.ents[jet].m+12;
+            s.yaw=std::atan2(a.player.pos[1]-p[1],a.player.pos[0]-p[0]);
+            if(!a.game.addEnemy(s,p,jet,true))return 0;
+            ++a.game.total;return 1;
+        };
+        LOGI("campaign boss: bound jet_robot #%d",jet);
+        return;
+    }
     if(map=="mid1"&&!a.menu.flags.noEnemies&&g.defs.size()>13){
         // Use the native police model with the port's flyer controller.
         // Only a missing DLC rig falls back to the existing Levi.
@@ -58,8 +134,7 @@ static void bindBoss(App& a){
         LOGI("campaign boss: missing %s model or idle %s",base,model->error.c_str());
         model->destroy();return;
     }
-    // Own boss actor and native animation set. Standard combat AI and HP
-    // replace the original per-bone damage and multi-stage tactical scripts.
+    // The map owns a separate rig for the scripted entrance and exit events.
     const int idx=int(g.models.size());
     EnemyDef def=atlas?
         EnemyDef{"boss_atlas",idx,9000,.55f,6.f,24.f,.65f,3.8f,20.f,"idle","walk","kick","death_2","death1_start","hit1",false}:
@@ -79,6 +154,7 @@ static void bindBoss(App& a){
         auto& game=a.game;const auto& d=game.defs[defId];
         const auto& marker=a.world.ents[id];
         Enemy e{};e.def=defId;e.model=d.model;e.hp=d.hp;
+        e.anchoredTower=!std::strcmp(d.name,"boss_building_robot");
         e.spawnEnt=id;e.body.speedMul=d.speed;e.state=1;e.shotT=2.5f;
         std::memcpy(e.body.pos,marker.m+12,12);
         e.yaw=std::atan2(a.player.pos[1]-e.body.pos[1],a.player.pos[0]-e.body.pos[0]);
@@ -91,6 +167,7 @@ static void bindBoss(App& a){
 }
 
 static void observeBoss(App& a){
+    checkJet(a);
     auto& w=a.world;
     if(lookTargets.empty()||w.time<nextLook||!a.level||chapter(a)<0)return;
     nextLook=w.time+.10f;
@@ -114,6 +191,7 @@ static void observeBoss(App& a){
 }
 
 #ifdef HR_PC
+#include "battle_test.inc"
 static void testBoss(const App& a){
     if(!getenv("HR_SMOKE")||bossEntity<0||lookTargets.empty())return;
     // Replay a minimal copy of the real event sources with their real names,

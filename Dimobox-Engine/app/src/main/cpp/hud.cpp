@@ -413,6 +413,22 @@ void Hud::drawPanels(const float* bars, const float* stats, const HudState& st, 
         if (st.katana) {}
         else if (st.energyWeapon) sprite(icon, 0.145f, 0.18f, 0.13f, 0, 1.5f, 1.5f, 0.6f);
         else sprite(icon, 0.145f, 0.18f, 0.13f, 1.5f, 0, 0, 0.6f);
+        if(st.radarCount){
+            glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            sprite("hud_xp_ball",.41f,1.18f,.50f,.012f,.056f,.085f,.86f);
+            for(int i=0;i<12;i++){
+                float angle=i*.52359878f;
+                sprite("hud_xp_ball",.41f+sinf(angle)*.22f,1.18f+cosf(angle)*.22f,
+                       i?.012f:.024f,.29f,.92f,1.f,.88f);
+            }
+            sprite("hud_xp_ball",.41f,1.18f,.019f,1,1,1,1);
+        }
+        for(int i=0;i<st.radarCount;i++){
+            const auto& p=st.radar[i];
+            sprite("hud_xp_ball",.41f+.183f*p.right,1.18f+.183f*p.front,p.xp?.031f:.038f,
+                   p.xp?.12f:2.f,p.xp?2.f:.09f,p.xp?2.f:.03f,1);
+        }
+        if(st.radarCount)glBlendFunc(GL_SRC_ALPHA,GL_ONE);
         sprite("hud_xp_ball", 0.278f, 0.72f, 0.1f, 1.5f, 0x46 / 255.f * 1.5f, 0, 0.15f + 0.5f * st.xp, 0.87f);
     }
 

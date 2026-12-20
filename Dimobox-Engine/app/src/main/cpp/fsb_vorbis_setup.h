@@ -1,7 +1,5 @@
 // HR Redux Mobile — setup-заголовки Vorbis для банков FSB5 (FMOD вырезает их, в сэмпле хранится только CRC32).
 // 0x20591e7a — музыка (стерео 44.1/48 кГц); 0x6d1cdf90, 0x1bbad506, 0xd7913109 — звук роликов gui_movie.fsb. Автор: dimobox
-// Byte tables verified against vgmstream commit cd98dc3337de202a7bf641a3e6e718546f1ecb99.
-// See third_party/vgmstream-LICENSE.txt.
 #pragma once
 #include <cstdint>
 #include <cstddef>

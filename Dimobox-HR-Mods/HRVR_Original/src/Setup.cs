@@ -29,7 +29,7 @@ internal static partial class Setup
     };
     static readonly string[] Maps = {
 #if MOD_LOADER
-        "hl2view",
+        "hl2view","dimobox_gmtools",
 #endif
         "level11", "level2", "low3", "low3b", "low4", "mid1", "mid3", "scripts",
         "dlc0_hall_surv", "dlc0_pad_surv", "dlc1_boss_arena", "dlc1_boss_arena_surv",
@@ -241,6 +241,7 @@ internal static partial class Setup
     static void Mods()
     {
         Embed("Dimobox-Sandbox.exe", "Sandbox");
+        Embed("pc_arch_dimobox_sandbox.bin", @"Sandbox\assets\sandbox");
         Embed("openxr_loader.dll", "Sandbox");
         foreach (string font in new[] {"hr_menu.fnt", "hr_menu_0.a8", "hr_menu_LICENSE.txt"})
             Embed(font, @"Sandbox\assets\fonts");
@@ -271,7 +272,7 @@ internal static partial class Setup
             if (!Exists(Path.Combine(Root, file), false))
                 throw new FileNotFoundException("Поместите оба файла запуска в папку установленной игры рядом с hr.x64.exe. Не найден " + file);
         foreach (string map in Maps)
-            if (!Exists(Path.Combine(Root, "pc_arch_" + map + ".bin"), false) && !map.StartsWith("dlc") && map != "hl2view")
+            if (!Exists(Path.Combine(Root, "pc_arch_" + map + ".bin"), false) && !map.StartsWith("dlc") && map != "hl2view" && map != "dimobox_gmtools")
                 throw new FileNotFoundException("Проверьте целостность игры в Steam. Отсутствует pc_arch_" + map + ".bin");
 
         EnsureFolder(Profile);

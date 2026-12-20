@@ -101,6 +101,10 @@ void Game::updateEmp(Level& level, float dt) {
         // The enemy loop subtracts one dt below. Refund the fraction of this
         // tick before contact. Overlapping pulses must never shorten a freeze.
         e.empLeft = std::max(e.empLeft, h.seconds + dt + h.delay);
+        if(!std::strcmp(defs[e.def].name,"jet_robot")){
+            setAnim(e,"emp_freeze",false);
+            e.burstLeft=0;e.state=1;e.shotT=1.1f;
+        }
         e.empSpark = 0.f;
 #ifdef HR_PC
         if ((int)h.enemy == empTest.inside) {

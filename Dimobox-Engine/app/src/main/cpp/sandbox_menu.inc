@@ -1,5 +1,5 @@
 // Screen geometry is identical for touch, controller navigation and desktop clicks.
-static const char* const sbTabs[]={"Инструменты","Объекты","Роботы","Мир и свет","Half-Life 2","Игрок","Погода"};
+static const char* const sbTabs[]={"Инструменты","Объекты","Роботы","Мир и свет","Half-Life 2","Игрок","Погода","Враги и боссы","Анимации"};
 static constexpr int sbTabCount=int(sizeof(sbTabs)/sizeof(sbTabs[0]));
 static constexpr float sbTabPitch=.652f/sbTabCount;
 struct SbLayout {
@@ -37,15 +37,20 @@ static void sbText(App& a,int w,int h,const std::string& str,float x,float y,flo
 static void sbRect(App& a,float x,float y,float w,float h,int color,float alpha=1.f){
     uiRect(a,x,y,w,h,((color>>16)&255)/255.f,((color>>8)&255)/255.f,(color&255)/255.f,alpha,0);
 }
+static void toggleNoclip(App& a);
 static const char* const sbCells[][9]={
     {"Физган","Тулган","Сменить вид","Зафиксировать","Повернуть","Отпустить","Ближе","Дальше","Убрать всё"},
     {"Ящик","Бочка","Стул","Конус","Ограждение","Багги","Аэролодка","Джип","Сесть / выйти"},
-    {"Разведчик","Горилла","Подрывник","Погрузчик","Гренадёр","Леви","Три робота","Убрать роботов","Бессмертие"},
+    {"Разведчик","Горилла","Подрывник","Погрузчик","Гренадёр","Леви","Три робота","Убрать роботов","Нотаргет"},
     {"Дождь","Ночь","Обработка","Bloom","HDR","Отражения","Виньетка","FXAA","Сбросить"},
     {"Пистолет","ПП","Дробовик","Импульсная","Арбалет","Ракетница","Монтировка","Револьвер","Арсенал HR"},
-    {"Бессмертие","Беск. патроны","Сменить вид","Аптечка","Патроны","Энергия","Пополнить всё","К точке старта","Перезарядка"},
-    {"Дождь","Снег","Гроза и молнии","Ночь","Луна","Звёзды","Туман","Сила осадков","Ясный день"}
+    {"Бессмертие","Беск. патроны","Сменить вид","Аптечка","Патроны","Энергия","Пополнить всё","К точке старта","Ноклип"},
+    {"Дождь","Снег","Гроза и молнии","Ночь","Луна","Звёзды","Туман","Сила осадков","Ясный день"},
+    {"","","","","","","Назад","К боссам","Дальше"},
+    {"","","","","","","Назад","К разделу","Дальше"}
 };
+#include "sandbox_animations.inc"
+#include "sandbox_roster.inc"
 static_assert(sizeof(sbCells)/sizeof(sbCells[0])==sbTabCount);
 void Sandbox::toggle(App& a){
     if(!active)return;
@@ -72,6 +77,13 @@ void Sandbox::tap(App& a,float x,float y){
 void Sandbox::action(App& a,int i){
     Game& g=a.game;
     bool stay=false;
+    if(tab==sbAnimations){previewAction(a,i);return;}
+    stopPreview(g);
+    if(tab==sbRoster){
+        if(i>=6){rosterPage=i==7?0:(rosterPage+(i==6?combatPages-1:1))%combatPages;return;}
+        if(spawnCombat(a,rosterPage*6+i) && open)toggle(a);
+        return;
+    }
     if(tab==0){
         if(i<=1)choose(a,i);
         if(i==2)third=!third;
@@ -121,8 +133,8 @@ void Sandbox::action(App& a,int i){
             }
             a.yaw=yaw;message(a,added?"Роботы активированы":"Освободите место для появления");
         }
-        if(i==7){g.enemies.clear();g.eshots.clear();g.scanIdx=-1;g.total=g.kills=0;message(a,"Роботы убраны");}
-        if(i==8){g.god=!g.god;stay=true;}
+        if(i==7){g.enemies.clear();g.eshots.clear();g.pendingDrones=0;g.empHits.clear();g.scanIdx=-1;g.total=g.kills=0;message(a,"Роботы убраны");}
+        if(i==8){g.sandboxNoTarget=!g.sandboxNoTarget;stay=true;}
     }
     if(tab==3){
         if(i==0)changeWeather(a,storm?2:0);
@@ -159,7 +171,7 @@ void Sandbox::action(App& a,int i){
         }
         if(i==6){g.health=g.maxHealth();g.armor=g.maxArmor();g.ep1=g.ep1Max;g.ep2=g.ep2Max;g.refillAvatarAmmo();message(a,"Запасы пополнены");}
         if(i==7&&ride<0){memcpy(a.player.pos,spawn,12);memset(a.player.vel,0,12);a.fly=false;}
-        if(i==8)g.reloadAvatarItem();
+        if(i==8)toggleNoclip(a);
     }
     LOGI("sandbox action: tab=%d choice=%d enemies=%zu god=%d third=%d rain=%d night=%d",tab,i,g.enemies.size(),g.god,third,rain,night);
     if(open&&!stay)toggle(a);
@@ -195,7 +207,7 @@ void Sandbox::drawMenu(App& a,int w,int h,bool vr){
             sbText(a,w,h,label,ax+.12f*H,.123f*H,.023f*H,.225f*H,loading?orange:cyan,1);
         }
         for(int i=0;i<3;++i)sbText(a,w,h,names[i],x+(.069f+.145f*i)*H,.1f*H,.027f*H,.121f*H,i?white:cyan,1);
-        std::string status=a.time<noticeTo?notice:ride>=0?std::to_string(int(fabsf(speed)*3.6f))+" км/ч":held>=0?"E   Закрепить    /    Колесо   Расстояние":item==Phys?"Физган   /   Удерживайте огонь":item==Tool?"Тулган   /   Удалить объект":"";
+        std::string status=a.time<noticeTo?notice:ride>=0?std::to_string(int(fabsf(speed)*3.6f))+" км/ч":held>=0?"СТОП — закрепить    /    Огонь — отпустить":item==Phys?"Физган   /   Огонь — захватить":item==Tool?"Тулган   /   Удалить объект":"";
         if(!status.empty())sbText(a,w,h,status,w*.5f,H*.884f,H*.032f,w*.52f,cyan,1);
         return;
     }
@@ -225,16 +237,24 @@ void Sandbox::drawMenu(App& a,int w,int h,bool vr){
         float l=x+L.tab+L.gap+(i%3)*(L.step+L.gap),t=top+(i/3)*(L.r+L.gap);
         std::string value;
         if(tab==3&&i<8)value=fx[i]?"ВКЛ":"ВЫКЛ";
-        if((tab==2&&i==8)||(tab==5&&i==0))value=a.game.god?"ВКЛ":"ВЫКЛ";
+        if(tab==2&&i==8)value=a.game.sandboxNoTarget?"ВКЛ":"ВЫКЛ";
+        if(tab==5&&i==8)value=a.fly?"ВКЛ":"ВЫКЛ";
+        if(tab==5&&i==0)value=a.game.god?"ВКЛ":"ВЫКЛ";
         if(tab==5&&i==1)value=a.game.infAmmo?"ВКЛ":"ВЫКЛ";
         if((tab==5||tab==0)&&i==2)value=third?"3-е":"1-е";
         if(tab==4&&i<8)value=models[Pistol+i].local?"HL2":"НЕТ ПАКЕТА";
         if(tab==1&&i<8)value=models[Crate+i].local?"SOURCE":"DIMObox";
         if(tab==6&&i<7)value=skyFx[i]?"ВКЛ":"ВЫКЛ";
         if(tab==6&&i==7)value=precipitation==0?"СЛАБО":precipitation==1?"СРЕДНЕ":"СИЛЬНО";
+        std::string animTitle;
+        if(tab==sbRoster){
+            value=std::to_string(rosterPage+1)+" / "+std::to_string(combatPages);
+            animTitle=i<6?combatEntries[rosterPage*6+i].title:sbCells[tab][i];
+        }
+        if(tab==sbAnimations)animTitle=a.game.playerAnimations.title(i,value);
         label("0"+std::to_string(i+1),l+.026f*b,t+.054f*b,.033f,L.step*.25f,cell==i?orange:muted);
         label(value,l+L.step-.022f*b,t+.054f*b,.028f,L.step*.58f,value=="ВЫКЛ"?muted:cyan,2);
-        label(sbCells[tab][i],l+.026f*b,t+.131f*b,.045f,L.step-.045f*b,white);
+        label(tab==sbRoster?(a.time<noticeTo?notice:"Для босса оставь перед собой свободную площадку. Убрать всех можно в разделе NPC или Роботы.") :tab==sbAnimations?(a.time<noticeTo?notice:"Выбери движение. 7 и 9 листают страницы. 8 меняет раздел или останавливает просмотр.") :(tab==sbAnimations||tab==sbRoster)?animTitle:sbCells[tab][i],l+.026f*b,t+.131f*b,.045f,L.step-.045f*b,white);
     }
     label(tab==6?"Выберите осадки и время суток. Луна и звёзды включают ночной режим.":a.time<noticeTo?notice:vr?"Стик   Выбор     X / A   Раздел     Курок   Принять     B   Назад":
         "Q / E    Раздел       1–9    Действие       Esc    Закрыть",x+.035f*b,y+.922f*b,.032f,L.w-.07f*b,muted);

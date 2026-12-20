@@ -30,8 +30,9 @@ struct ModOptions {
     int map=0; // 1/2 Dimobox, 3/4 Redux arenas, 5/6 Redux imports.
     bool assetsHL2=true, assetsMaps=true;
     std::vector<std::pair<std::wstring,bool>> scripts;
+    bool range=false;
     bool reduxActive=false,reduxMaps=false;
-    int spawn=0,reduxResult=0,reduxReason=0;
+    int cheats=0,spawn=0,reduxResult=0,reduxReason=0;
     // Category, display name. IDs are 100 + index in this unfiltered list.
     std::vector<std::pair<std::string,std::string>> catalog;
 };

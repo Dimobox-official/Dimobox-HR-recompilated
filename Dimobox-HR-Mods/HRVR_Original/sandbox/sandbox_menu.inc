@@ -15,17 +15,22 @@ static void sbText(App& a,int w,int h,const std::string& str,float x,float y,flo
 static void sbRect(App& a,float x,float y,float w,float h,int color,float alpha=1.f){
     uiRect(a,x,y,w,h,((color>>16)&255)/255.f,((color>>8)&255)/255.f,(color&255)/255.f,alpha,0);
 }
+static void toggleNoclip(App& a);
 static const char* const sbCells[][9]={
-    {"Физган","Ремувер","Сменить вид","Зафиксировать","Повернуть","Отпустить","Ближе","Дальше","Убрать всё"},
+    {"Физган","Тулган","Сменить вид","Зафиксировать","Повернуть","Отпустить","Ближе","Дальше","Убрать всё"},
     {"Ящик","Бочка","Стул","Конус","Ограждение","Багги","Аэролодка","Джип","Сесть / выйти"},
-    {"Разведчик","Горилла","Подрывник","Погрузчик","Гренадёр","Леви","Три робота","Убрать роботов","Бессмертие"},
+    {"Разведчик","Горилла","Подрывник","Погрузчик","Гренадёр","Леви","Три робота","Убрать роботов","Нотаргет"},
     {"Дождь","Ночь","Обработка","Bloom","HDR","Отражения","Виньетка","FXAA","Сбросить"},
     {"Пистолет","ПП","Дробовик","Импульсная","Арбалет","Ракетница","Монтировка","Револьвер","Арсенал HR"},
-    {"Бессмертие","Беск. патроны","Сменить вид","Аптечка","Патроны","Энергия","Пополнить всё","К точке старта","Перезарядка"},
+    {"Бессмертие","Беск. патроны","Сменить вид","Аптечка","Патроны","Энергия","Пополнить всё","К точке старта","Ноклип"},
     {"Дождь","Снег","Гроза и молнии","Ночь","Луна","Звёзды","Туман","Сила осадков","Ясный день"},
-    {"Гравипушка","Граната","Электродубинка","Приманка","SLAM","Физган","Ремувер","Перезарядить","Арсенал HR"},
-    {"","","","","","","Назад","В начало","Вперёд"}
+    {"Гравипушка","Граната","Электродубинка","Приманка","SLAM","Физган","Тулган","Перезарядить","Арсенал HR"},
+    {"","","","","","","Назад","В начало","Вперёд"},
+    {"","","","","","","Назад","К боссам","Дальше"},
+    {"","","","","","","Назад","К разделу","Дальше"}
 };
+#include "sandbox_animations.inc"
+#include "sandbox_roster.inc"
 static_assert(sizeof(sbCells)/sizeof(sbCells[0])==sbTabCount);
 void Sandbox::toggle(App& a){
     if(!active)return;
@@ -54,6 +59,13 @@ void Sandbox::action(App& a,int i){
     if(i<0||i>8)return;
     Game& g=a.game;
     bool stay=false;
+    if(tab==sbAnimations){previewAction(a,i);return;}
+    stopPreview(g);
+    if(tab==sbRoster){
+        if(i>=6){rosterPage=i==7?0:(rosterPage+(i==6?combatPages-1:1))%combatPages;return;}
+        if(spawnCombat(a,rosterPage*6+i) && open)toggle(a);
+        return;
+    }
     if(tab==sbCatalogTab){
         if(catalog.empty()){message(a,"Для каталога нужен локальный props.bin");return;}
         if(i>=PageSize){
@@ -114,8 +126,8 @@ void Sandbox::action(App& a,int i){
             }
             a.yaw=yaw;message(a,added?"Роботы активированы":"Освободите место для появления");
         }
-        if(i==7){g.enemies.clear();g.eshots.clear();g.scanIdx=-1;g.total=g.kills=0;message(a,"Роботы убраны");}
-        if(i==8){g.god=!g.god;stay=true;}
+        if(i==7){g.enemies.clear();g.eshots.clear();g.pendingDrones=0;g.empHits.clear();g.scanIdx=-1;g.total=g.kills=0;message(a,"Роботы убраны");}
+        if(i==8){g.sandboxNoTarget=!g.sandboxNoTarget;stay=true;}
     }
     if(tab==3){
         if(i==0)changeWeather(a,storm?2:0);
@@ -158,7 +170,7 @@ void Sandbox::action(App& a,int i){
         }
         if(i==6){g.health=g.maxHealth();g.armor=g.maxArmor();g.ep1=g.ep1Max;g.ep2=g.ep2Max;g.refillAvatarAmmo();message(a,"Запасы пополнены");}
         if(i==7&&ride<0){memcpy(a.player.pos,spawn,12);memset(a.player.vel,0,12);a.fly=false;}
-        if(i==8)g.reloadAvatarItem();
+        if(i==8)toggleNoclip(a);
     }
     LOGI("sandbox action: tab=%d choice=%d enemies=%zu god=%d third=%d rain=%d night=%d",tab,i,g.enemies.size(),g.god,third,rain,night);
     if(open&&!stay)toggle(a);
@@ -233,24 +245,32 @@ void Sandbox::drawMenu(App& a,int w,int h,bool vr){
         float l=x+L.tab+L.gap+(i%3)*(L.step+L.gap),t=top+(i/3)*(L.r+L.gap);
         std::string value;
         if(tab==3&&i<8)value=fx[i]?"ВКЛ":"ВЫКЛ";
-        if((tab==2&&i==8)||(tab==5&&i==0))value=a.game.god?"ВКЛ":"ВЫКЛ";
+        if(tab==2&&i==8)value=a.game.sandboxNoTarget?"ВКЛ":"ВЫКЛ";
+        if(tab==5&&i==8)value=a.fly?"ВКЛ":"ВЫКЛ";
+        if(tab==5&&i==0)value=a.game.god?"ВКЛ":"ВЫКЛ";
         if(tab==5&&i==1)value=a.game.infAmmo?"ВКЛ":"ВЫКЛ";
         if((tab==5||tab==0)&&i==2)value=third?"3-е":"1-е";
         if((tab==4&&i<8)||(tab==7&&i>0&&i<5))value=hl2?"HL2":"МОД ВЫКЛ";
         if(tab==1&&i<8)value=models[Crate+i].local?"SOURCE":"DIMObox";
         if(tab==6&&i<7)value=skyFx[i]?"ВКЛ":"ВЫКЛ";
         if(tab==6&&i==7)value=precipitation==0?"СЛАБО":precipitation==1?"СРЕДНЕ":"СИЛЬНО";
+        std::string animTitle;
+        if(tab==sbRoster){
+            value=std::to_string(rosterPage+1)+" / "+std::to_string(combatPages);
+            animTitle=i<6?combatEntries[rosterPage*6+i].title:sbCells[tab][i];
+        }
+        if(tab==sbAnimations)animTitle=a.game.playerAnimations.title(i,value);
         label("0"+std::to_string(i+1),l+.026f*b,t+.054f*b,.033f,L.step*.25f,cell==i?orange:muted);
         label(value,l+L.step-.022f*b,t+.054f*b,.028f,L.step*.58f,value=="ВЫКЛ"?muted:cyan,2);
         const bool drivingView=vr&&ride>=0&&(tab==0||tab==5)&&i==2;
-        std::string name=drivingView?(third?"Вид из кабины":"Вид сзади"):sbCells[tab][i];
+        std::string name=(tab==sbAnimations||tab==sbRoster)?animTitle:drivingView?(third?"Вид из кабины":"Вид сзади"):sbCells[tab][i];
         if(tab==sbCatalogTab&&i<PageSize){
             const int row=catalogPage*PageSize+i;
             name=row<int(catalog.size())?catalog[row].title:"—";
         }
         label(name,l+.026f*b,t+.131f*b,.045f,L.step-.045f*b,tab==sbCatalogTab&&i>=PageSize?cyan:white);
     }
-    label(tab==sbCatalogTab&&catalog.empty()?"Для каталога нужен локальный импорт props.bin":tab==6?"Выберите осадки и время суток. Луна и звёзды включают ночной режим.":a.time<noticeTo?notice:
+    label(tab==sbRoster?(a.time<noticeTo?notice:"Для босса оставь перед собой свободную площадку. Убрать всех можно в разделе NPC или Роботы.") :tab==sbAnimations?(a.time<noticeTo?notice:"Выбери движение. 7 и 9 листают страницы. 8 меняет раздел или останавливает просмотр.") :tab==sbCatalogTab&&catalog.empty()?"Для каталога нужен локальный импорт props.bin":tab==6?"Выберите осадки и время суток. Луна и звёзды включают ночной режим.":a.time<noticeTo?notice:
         tab==sbCatalogTab?(vr?"Курок   Выбрать     Нижний ряд   Страницы     B   Назад":"ЛКМ   Выбрать     Нижний ряд   Страницы     Esc   Закрыть"):
         vr?"Стик   Выбор     X / A   Раздел     Курок   Принять     B   Назад":
         "ЛКМ   Выбрать     Q / E   Раздел     1–9   Действие     Esc   Закрыть",x+.035f*b,y+.922f*b,.032f,L.w-.07f*b,muted);
