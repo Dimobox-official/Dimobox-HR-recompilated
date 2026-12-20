@@ -30,6 +30,7 @@ inline Vec relativePosition(const VrPose& from,const VrPose& to) {
     return rotate(from,{to.p[0]-from.p[0],to.p[1]-from.p[1],to.p[2]-from.p[2]},true);
 }
 constexpr float menuDistance=1.6f;
+constexpr float cinemaDistance=2.4f,cinemaHalfWidth=1.3f/cinemaDistance;
 inline float menuHalfWidth(float aspect,bool spawn=false) {
     // The spawn panel occupies a centered 16:9 canvas; the rest of the
     // ultrawide desktop is an empty margin. Keep the buttons the same size.
@@ -45,30 +46,42 @@ struct MenuEye {
 };
 struct MenuPlane {
     VrPose anchor{};
-    void update(bool visible,bool recenter,const VrPose& head) {
+    bool cinema=false;
+    float distance() const {return cinema?cinemaDistance:menuDistance;}
+    void update(bool visible,bool recenter,const VrPose& head,bool movie=false) {
+        const bool changed=cinema!=movie;
+        cinema=movie;
         if(!visible || !head.ok) anchor={};
-        else if(!anchor.ok || recenter) anchor=head;
+        else if(!anchor.ok || recenter || changed) {
+            anchor=head;
+            if(cinema) {
+                const float yaw=angles(head).yaw*(-.5f/deg);
+                anchor.q[0]=anchor.q[2]=0;
+                anchor.q[1]=std::sin(yaw);
+                anchor.q[3]=std::cos(yaw);
+            }
+        }
     }
     MenuEye forEye(const VrPose& eye) const {
         if(!anchor.ok || !eye.ok) return {};
         auto axis=[&](Vec v){ return rotate(anchor,rotate(eye,v),true); };
         const Vec x=axis({1,0,0}),y=axis({0,1,0}),forward=axis({0,0,-1});
         const Vec offset=relativePosition(anchor,eye);
-        return {{{x.x,x.y,x.z,offset.x/menuDistance},
-                 {y.x,y.y,y.z,offset.y/menuDistance},
-                 {forward.x,forward.y,forward.z,offset.z/menuDistance}},true};
+        return {{{x.x,x.y,x.z,offset.x/distance()},
+                 {y.x,y.y,y.z,offset.y/distance()},
+                 {forward.x,forward.y,forward.z,offset.z/distance()}},true};
     }
 };
 // Intersect the Touch ray, including its tracked origin, with the same
 // plane sampled by each eye. Gameplay still uses the current camera frame.
-inline Vec pointerRay(const VrPose& reference,const VrPose& aim,bool menu,float roll) {
+inline Vec pointerRay(const VrPose& reference,const VrPose& aim,bool menu,float roll,float distance=menuDistance) {
     Vec ray=rotate(reference,rotate(aim,{0,0,-1}),true);
     if(!menu) return unroll(ray,roll);
     if(ray.z>=-.001f) return {};
     Vec origin=relativePosition(reference,aim);
-    const float t=(-menuDistance-origin.z)/ray.z;
+    const float t=(-distance-origin.z)/ray.z;
     if(t<=0) return {};
-    return {origin.x+t*ray.x,origin.y+t*ray.y,-menuDistance};
+    return {origin.x+t*ray.x,origin.y+t*ray.y,-distance};
 }
 inline void marker(const VrPose& eye,const VrHand& hand,float out[4]) {
     out[0]=out[1]=out[2]=out[3]=0;
@@ -79,9 +92,9 @@ inline void marker(const VrPose& eye,const VrHand& hand,float out[4]) {
     out[2]=std::clamp(.015f/-pos.z,.010f,.050f);
     out[3]=std::clamp(std::max(hand.squeeze,hand.trigger),0.f,1.f);
 }
-inline bool project(Vec ray, float aspect,float vfov,bool menu,float &x,float &y,bool spawn=false) {
+inline bool project(Vec ray, float aspect,float vfov,bool menu,float &x,float &y,bool spawn=false,bool cinema=false) {
     if(ray.z>=-.001f || aspect<=0) return false;
-    const float hx=menu?menuHalfWidth(aspect,spawn):aspect*std::tan(vfov/(2*deg));
+    const float hx=cinema?cinemaHalfWidth:menu?menuHalfWidth(aspect,spawn):aspect*std::tan(vfov/(2*deg));
     float u=.5f-.5f*ray.x/(hx*ray.z),v=.5f+.5f*ray.y*aspect/(hx*ray.z);
     if(!(u>=0&&u<=1&&v>=0&&v<=1)) return false;
     x=u;y=v;

@@ -4,7 +4,8 @@ local xr = {
     path = "data/scriptsbin64/gameplay/debug/dimobox_xr_pose.txt",
     seq = -1, sample = null, lastRead = -1.0, lastChange = -1.0,
     lastAck = -1.0, gameplay = null, owner = -1, baseline = 0.0, flatMode = null,
-    reportedError = false, poseError = false, noticeWarned = false, lastStatus = "", drift = null, generation = 0
+    reportedError = false, poseError = false, noticeWarned = false, lastStatus = "", drift = null, generation = 0,
+    laserCm = 0, laserSeq = -1
 };
 
 // @include objects.nut
@@ -27,13 +28,14 @@ xr.decode <- function(text)
     if (typeof text != "string" || text.len() > 640) return null;
     local v = ::split(text, " \t\r\n");
     if ((v.len() != 8 && v.len() != 36 && v.len() != 39 && v.len() != 42 &&
-         v.len() != 43 && v.len() != 44 && v.len() != 47 && v.len() != 49 && v.len() != 51) || v[0].len() > 10 ||
+         v.len() != 43 && v.len() != 44 && v.len() != 47 && v.len() != 49 && v.len() != 51 &&
+         v.len() != 52 && v.len() != 53 && v.len() != 54) || v[0].len() > 10 ||
         (v[1] != "0" && v[1] != "1") || (v[4] != "0" && v[4] != "1")) return null;
     foreach (i, token in v)
     {
         local n = token.len();
         if (n == 0 || n > 24) return null;
-        local integer = i == 0 || (i >= 8 && i <= 13) || i == 23 || i >= 36;
+        local integer = i == 0 || (i >= 8 && i <= 13) || i == 23 || (i >= 36 && i < 51);
         if (integer && n > 10) return null;
         local start = (!integer && token[0] == 45) ? 1 : 0;
         if (start == n) return null;
@@ -118,11 +120,25 @@ xr.decode <- function(text)
                 if (v[47].len()>9 || v[48].len()>4 || result.reduxAction>8199 ||
                     (result.reduxAction>21 && result.reduxAction<100) ||
                     (!result.reduxId && result.reduxAction)) return null;
-                if (v.len()==51) {
+                if (v.len()>=51) {
                     if (v[49].len()!=3 || v[50].len()>3) return null;
                     result.eyeCm <- v[49].tointeger();
                     result.reticle <- v[50].tointeger();
                     if (result.eyeCm<140 || result.eyeCm>205 || result.reticle>100) return null;
+                    if (v.len()==52) {
+                        if (v[51]!="1" || result.flat) return null;
+                        result.spawnPanel <- true;
+                    }
+                    if (v.len()==53) {
+                        if (v[51]!="2" || v[52].len()>2 || result.flat) return null;
+                        result.upgrade <- v[52].tointeger();
+                        if (result.upgrade<1 || result.upgrade>45)return null;
+                    }
+                    if (v.len()==54) {
+                        local offset=readVec(v,51);
+                        if (offset.Y<=0.01 || offset.LengthSq()>1.0) return null;
+                        result.laser <- offset;
+                    }
                 }
             }
         }
@@ -259,6 +275,30 @@ xr.reticleAfterPhysics <- function()
     try { ::dimoboxXR.scaleReticle(::q_World.GetUser()); } catch (ignored) {}
 };
 
+xr.traceLaser <- function(world,data)
+{
+    if (!data || !("laser" in data) || !data.hands[data.mainHand].valid || !data.aim) {
+        laserCm=0;
+        laserSeq=-1;
+        return;
+    }
+    if (laserSeq==data.seq) return;
+    laserCm=0;
+    laserSeq=data.seq;
+    local hand=data.hands[data.mainHand];
+    local dir=hand.dir, right=dir.Cross(hand.up);
+    if (right.LengthSq()<0.1) return;
+    right.Normalize();
+    local up=right.Cross(dir), view=::Quaternion(world.qm_CachedCameraOrientation);
+    local eye=::Vector(world.qm_CachedCameraPos);
+    local start=eye+view.MulByVector(hand.pos+right*data.laser.X+dir*data.laser.Y+up*data.laser.Z);
+    if (!objectVisible(eye,start,-2)) return;
+    dir=view.MulByVector(dir);
+    local hit=meleeRay(start,start+dir*35.0);
+    local cm=hit ? ((hit.point-start).Dot(dir)*100.0).tointeger()-1 : 3500;
+    laserCm=cm<0 ? 0 : (cm>3500 ? 3500 : cm);
+};
+
 xr.release <- function(world)
 {
     try { hl2Stop(world); } catch (ignored) {}
@@ -285,6 +325,10 @@ xr.mainMenu <- function(world)
 
 xr.ack <- function(now, ready, inMenu, yaw, pitch)
 {
+    local menuPage=false;
+    if (!ready && "q_menuManager" in ::getroottable() && ::q_menuManager) {
+        try { menuPage=::q_menuManager.IsInMainMenu() || ::q_menuManager.Top()!=""; } catch (ignored) {}
+    }
     local errors = (reportedError ? 1 : 0) | (objectError ? 2 : 0) |
         (eq.warned ? 4 : 0) | (eq.visualWarned ? 8 : 0) | (poseError ? 16 : 0) |
         (meleeWarned ? 32 : 0) | (terminalWarned ? 64 : 0) | (noticeWarned ? 128 : 0);
@@ -303,7 +347,8 @@ xr.ack <- function(now, ready, inMenu, yaw, pitch)
         " " + hl2.reload + " " + hl2.reloadCount + " " + hl2.emptyCount +
         " " + (hl2.warned ? 1 : 0) + " " + yaw + " " + pitch +
         " " + redux.map + " " + redux.id + " " + redux.result + " " + (catalogMap ? reduxCatalog.len() : 0) +
-        " " + (redux.vehicle ? (redux.vehicle.third ? 2 : 1) : 0);
+        " " + (redux.vehicle ? (redux.vehicle.third ? 2 : 1) : 0) +
+        " " + laserCm + " " + redux.reason + " " + hudUpgrade + " " + hudUpgradeStatus + " " + (menuPage ? 1 : 0);
     if (status == lastStatus && now >= lastAck && now - lastAck < 0.20) return;
     gameplay = ready;
     try
@@ -346,6 +391,9 @@ xr.tick <- function()
         reduxTick(world,pc,sample,now,inMenu);
         try {catalogRefresh(world,now);} catch (err) {redux.error=err.tostring();}
         local live = ready && sample != null && sample.enabled;
+        try { traceLaser(live && !sample.flat && !redux.vehicle && !terminalState ? world : null,
+                         live && !sample.flat && !redux.vehicle && !terminalState ? sample : null); }
+        catch (ignored) {laserCm=0;}
         if (flatMode != false) {
             if (live && sample.hl2 && !redux.vehicle) hl2Game(world,pc,sample,now);
             else hl2Stop(world);
@@ -363,26 +411,31 @@ xr.tick <- function()
                 if ("reticle" in sample && sample.reticle!=100 && "RegisterPostPhysicsEvent" in world)
                     world.RegisterPostPhysicsEvent(reticleAfterPhysics);
                 try { if (!redux.vehicle) leanCamera(world,sample); } catch (e) { poseError = true; }
-                if (redux.vehicle) {
-                    sample.aim = null;
+                if ("spawnPanel" in sample) {
+                    sample.aim=null;
                     objects(world,null,null,now);
                     releaseFire(world);
-                } else if (machine) {
-                    sample.aim = null;
-                    objects(world,null,null,now);
-                    releaseFire(world);
-                } else if (sample.hl2) {
-                    // Keep the free hand for grabbing. Neither the stock
-                    // blade nor a second melee sweep may own the main hand.
-                    local other = clone sample;
-                    other.slot = 1;
-                    objects(world,pc,other,now);
-                } else objects(world,pc,sample,now);
-                if (redux.vehicle) hl2Stop(world);
-                else if (sample.hl2) hl2Game(world,pc,sample,now);
-                else {
-                    hl2Stop(world);
-                    equipment(world,pc,sample,now);
+                    if (sample.hl2 && !redux.vehicle) {
+                        sample.hl2Buttons=0;
+                        hl2Game(world,pc,sample,now);
+                    }
+                } else {
+                    if (redux.vehicle || machine) {
+                        sample.aim = null;
+                        objects(world,null,null,now);
+                        releaseFire(world);
+                    } else if (sample.hl2) {
+                        // Only the free hand can grab while carrying a custom weapon.
+                        local other = clone sample;
+                        other.slot = 1;
+                        objects(world,pc,other,now);
+                    } else objects(world,pc,sample,now);
+                    if (redux.vehicle) hl2Stop(world);
+                    else if (sample.hl2) hl2Game(world,pc,sample,now);
+                    else {
+                        hl2Stop(world);
+                        equipment(world,pc,sample,now);
+                    }
                 }
                 apply(world,pc,sample);
             } else release(world);
@@ -413,6 +466,8 @@ xr.resumeLevel <- function()
     seq = -1;
     sample = null;
     drift = null;
+    laserCm=0;
+    laserSeq=-1;
     lastRead = lastChange = lastAck = -1.0;
     lastStatus = "";
     objectHands = [null,null];

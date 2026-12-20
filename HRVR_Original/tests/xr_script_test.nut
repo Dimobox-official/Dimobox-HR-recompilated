@@ -11,7 +11,7 @@ function step(row, dt = 0.02, yaw = 90, pitch = 0)
 }
 function checkAck(s)
 {
-    assert(::split(::ack," ").len()==39);
+    assert(::split(::ack," ").len()==44);
     return ::ack.slice(0,s.len()) == s;
 }
 assert(::events.len() == 2 && ::calls == 0 && checkAck("1 1"));
@@ -64,6 +64,12 @@ local action=::dimoboxXR.decode(packet+"0 0 1 17 1309");
 assert(action.flat && action.reduxId==17 && action.reduxAction==1309);
 local headset=::dimoboxXR.decode(packet+"0 0 0 17 1309 185 50");
 assert(!headset.flat && headset.eyeCm==185 && headset.reticle==50 && headset.reduxAction==1309);
+local laser=::dimoboxXR.decode(packet+"0 0 0 0 0 185 0 -0.02 0.46 0.10");
+assert(laser && laser.reticle==0 && ::fabs(laser.laser.Y-0.46)<0.001);
+assert(::dimoboxXR.decode(packet+"0 0 0 0 0 185 0 0 2.0 0")==null);
+assert(::dimoboxXR.decode(packet+"0 0 0 0 0 185 0 2 45").upgrade==45);
+assert(::dimoboxXR.decode(packet+"0 0 1 0 0 185 0 2 45")==null);
+assert(::dimoboxXR.decode(packet+"0 0 0 0 0 185 0 2 46")==null);
 foreach (bad in ["185","185 101","139 50","206 50","180 -1","180 50 0"])
     assert(::dimoboxXR.decode(packet+"0 0 0 17 1309 "+bad)==null);
 assert(::dimoboxXR.decode(packet+"0 0 1 0 1")==null);
@@ -136,6 +142,10 @@ assert(hud.scale==0.5);
 hud.qm_CrosshairActive="use";hud.scale=1.0;
 ::dimoboxXR.scaleReticle(hud);
 assert(hud.scale==1.0);
+::dimoboxXR.sample=laser;
+hud.qm_CrosshairActive="";
+::dimoboxXR.scaleReticle(hud);
+assert(hud.scale==0.0);
 ::dimoboxXR.sample=saved;
 delete ::QAreaLoader;
 ::CEntity=previous;
@@ -167,7 +177,7 @@ assert(log.game==0 && log.gear==0 && log.objects==0);
 step("92"+row+"5 4 1",0.02,-23.75,19.5);
 assert(log.game==1 && log.gear==0 && log.objects==0 && ::calls==before);
 local ackRow=::split(::ack," ");
-assert(ackRow.len()==39 && ackRow[25]=="0" && ackRow[26]=="5" && ackRow[27]=="34");
+assert(ackRow.len()==44 && ackRow[25]=="0" && ackRow[26]=="5" && ackRow[27]=="34");
 assert(ackRow[28]=="499" && ackRow[29]=="0" && ackRow[30]=="0" && ackRow[31]=="0");
 assert(ackRow[32]=="-2375" && ackRow[33]=="-1950");
 step("93"+row+"0 0 1");
@@ -196,4 +206,4 @@ vr.hl2Game=oldGame;
 vr.equipment=oldGear;
 vr.objects=oldObjects;
 vr.resumeLevel();
-::print("Squirrel XR script, 51/39 packets, menu, PC camera, VR height, reticle, lean and release passed\n");
+::print("Squirrel XR script, VR weapon HUD, laser pose, height, input and release passed\n");

@@ -26,11 +26,12 @@ foreach (key in [
     "civilian","civilian_chick","civilian_cleaner","civilian_fatty","civilian_kazaam"
 ]) xr.reduxArenaNPCs[key] <- true;
 xr.redux <- { map=0, id=0, result=0, pending=0, requested=0.0, epoch=-1,
-              objects=[], serial=0, held=null, vehicle=null, warned=false, error="" };
+              objects=[], serial=0, held=null, vehicle=null, reason=0, error="" };
 if ("dimoboxXR" in ::getroottable() && "redux" in ::dimoboxXR) {
     // sqrun/F8 can refresh the input bridge while a map is open.
     xr.redux=::dimoboxXR.redux;
     if (!("vehicle" in xr.redux)) xr.redux.vehicle <- null;
+    if (!("reason" in xr.redux)) xr.redux.reason <- 0;
     xr.redux.epoch=xr.generation;
 }
 
@@ -84,9 +85,10 @@ xr.reduxView <- function(world,data)
     return {eye=eye,dir=dir};
 };
 
-xr.reduxRefuse <- function(reason)
+xr.reduxRefuse <- function(message,reason=0)
 {
-    redux.error=reason;
+    redux.error=message;
+    redux.reason=reason;
     return false;
 };
 
@@ -243,26 +245,49 @@ xr.reduxSpawnError <- function(t,name,cache=null)
     return null;
 };
 
+xr.reduxHasPreviewMesh <- function(t,cache=null)
+{
+    local kind=t.Type;
+    return (kind==EObjectType.TYPE_DESTRUCTABLE || kind==EObjectType.TYPE_PLACEABLE ||
+            kind==EObjectType.TYPE_ITEM || kind==EObjectType.TYPE_ANIMATED_SYSTEM) &&
+        "Mesh" in t && typeof t.Mesh=="string" && t.Mesh!="data/items/editor/empty_mesh" &&
+        (!("Model" in t) || !t.Model || t.Model=="") && reduxHasAsset(t.Mesh,".rhm",cache);
+};
+
 xr.reduxSpawn <- function(world,view,name)
 {
     local t=reduxTemplate(name);
-    if (!t) return false;
+    if (!t) return reduxRefuse(redux.error,2);
     // Also cover direct commands, quick spawns and stale menu indexes.
     local error=reduxSpawnError(t,name);
-    if (error) return reduxRefuse(error+" "+name);
+    if (error) {
+        if (!reduxHasPreviewMesh(t)) return reduxRefuse(error+" "+name,2);
+        local mesh=t.Mesh;
+        // Salvage just the static mesh. Do not initialize the missing
+        // collision rig, attach children, or run the old object scripts.
+        t=::q_Templates.CreateFlattenTemplate("item");
+        t.Mesh <- mesh;
+        t.Model <- null;
+        t.Physic <- null;
+        t.Pickable <- false;
+        t.StaticAttachments <- null;
+    }
     local tm=::q_Templates, kind=t.Type, npc=kind==EObjectType.TYPE_AGENT;
     local p=reduxPlace(view,t,npc);
     if (!p) {
         // A previous spawn often occludes the center ray. Search the nearby
         // horizontal arc for another clear space before refusing the action.
-        local side=::Vector(view.dir.Y,-view.dir.X,0);
-        foreach (step in [0.35,-0.35,0.7,-0.7]) {
-            local d=view.dir+side*step;
-            d.Normalize();
-            p=reduxPlace({eye=view.eye,dir=d},t,npc);
+        local forward=::Vector(view.dir.X,view.dir.Y,0);
+        if (forward.LengthSq()<0.0001) forward=::Vector(0,1,0);
+        else forward.Normalize();
+        local side=::Vector(forward.Y,-forward.X,0);
+        foreach (step in [[1,0],[1,0.38],[1,-0.38],[1,0.82],[1,-0.82],[0.3,1],[0.3,-1]]) {
+            local direction=forward*step[0]+side*step[1];
+            direction.Normalize();
+            p=reduxPlace({eye=view.eye,dir=direction},t,npc);
             if (p) break;
         }
-        if (!p) return reduxRefuse(redux.error+" "+name);
+        if (!p) return reduxRefuse(redux.error+" "+name,1);
         redux.error="";
     }
     local list=redux.objects, agents=0;
@@ -270,7 +295,7 @@ xr.reduxSpawn <- function(world,view,name)
         if (!reduxOwned(world,list[i])) list.remove(i);
         else if (list[i].npc) agents++;
     }
-    if (list.len()>=160 || (npc && agents>=24)) return reduxRefuse("active object limit");
+    if (list.len()>=160 || (npc && agents>=24)) return reduxRefuse("active object limit",3);
     local facing=::Vector(view.eye.X-p.X,view.eye.Y-p.Y,0);
     t.Position <- p;
     if (facing.LengthSq()>0.0001) {
@@ -307,6 +332,7 @@ xr.reduxMove <- function(world,view,launch)
     local ref=redux.held;
     redux.held=null;
     if (!ref) return false;
+    if (!reduxOwned(world,ref)) return reduxRefuse("held object no longer exists",4);
     local body=objectBody(world,ref);
     if (!body) return false;
     local p=::Vector(body.GetCenterOfMass());
@@ -459,9 +485,10 @@ xr.reduxRide <- function(world,pc,action)
 {
     local name=reduxCars[action-17];
     local tm=::q_Templates;
-    if (!tm.HasTemplate(name) && !tm.GetTemplateFile(name)) return reduxRefuse("missing car "+name);
+    if (!tm.HasTemplate(name) && !tm.GetTemplateFile(name)) return reduxRefuse("missing car "+name,2);
     local model=tm.CreateFlattenTemplate(name);
-    if (!model || !model.Mesh || !model.Physic) return reduxRefuse("invalid vehicle "+name);
+    if (!model || !reduxHasAsset(model.Mesh,".rhm",null) || !reduxHasAsset(model.Physic,".hkt",null))
+        return reduxRefuse("invalid vehicle "+name,2);
     if (redux.vehicle) reduxExit(world);
     if (drift) leanCamera(world,null);
     redux.held=null;
@@ -490,8 +517,13 @@ xr.reduxRide <- function(world,pc,action)
 
 xr.reduxTool <- function(world,pc,view,action)
 {
-    if (action>=100 && "reduxCatalog" in this && action-100<reduxCatalog.len())
+    if (redux.vehicle && action!=10 && action!=13 && (action<17 || action>21))
+        return reduxRefuse("leave the vehicle first",5);
+    if (action>=100) {
+        if (!("reduxCatalog" in this) || catalogMap!=redux.map || action-100>=reduxCatalog.len())
+            return reduxRefuse("catalog not ready",5);
         return reduxSpawn(world,view,reduxCatalog[action-100]);
+    }
     if (action>=3 && action<=7) return reduxSpawn(world,view,reduxQuick[action-3]);
     if (action==8 && redux.held) {
         redux.held=null;
@@ -499,19 +531,28 @@ xr.reduxTool <- function(world,pc,view,action)
     }
     if (action==8 || action==9) {
         local hit=meleeRay(view.eye,view.eye+view.dir*(action==8 ? 10.0 : 80.0));
-        if (!hit || hit.oid<0 || hit.oid==pc.id) return false;
+        if (!hit || hit.oid<0 || hit.oid==pc.id) return reduxRefuse("no target",4);
+        local owned=null;
+        foreach (ref in redux.objects)
+            if (ref.oid==hit.oid && reduxOwned(world,ref)) {owned=ref;break;}
+        if (!owned) return reduxRefuse("target is not a spawned object",4);
         if (action==9) return reduxRemove(world,hit.oid,false);
+        if (owned.npc) return reduxRefuse("cannot move an NPC with this tool",4);
         local e=::CPhysicsContactInfo.EntityHit(hit.trace);
         if (::CEntity.IsNull(e)) return false;
-        local ref={oid=hit.oid,id=e.GetId(),distance=3.0};
-        if (!objectBody(world,ref)) return false;
+        local ref={oid=hit.oid,token=owned.token,id=e.GetId(),distance=3.0};
+        if (!objectBody(world,ref)) return reduxRefuse("object has no movable rigid body",4);
         local mass=::CEntity.GetMass(ref.id,-1);
         if (mass<=0.0 || mass>250.0) return false;
         redux.held=ref;
         return reduxMove(world,view,false);
     }
     if (action==10 || action==13) {
-        if (action==10 && redux.vehicle) reduxExit(world);
+        if (redux.vehicle && (action==10 || (redux.objects.len() &&
+            redux.objects.top().oid==redux.vehicle.oid))) {
+            reduxExit(world);
+            if (action==13) return true;
+        }
         return reduxRemove(world,null,action==10);
     }
     if (action==11) {
@@ -519,7 +560,7 @@ xr.reduxTool <- function(world,pc,view,action)
         actor.SetImmortal(!actor.IsImmortal());
         return true;
     }
-    if (action==12) return reduxMove(world,view,true);
+    if (action==12) return redux.held ? reduxMove(world,view,true) : reduxRefuse("no held object",4);
     if (action==14) {
         local s=world.GetPC().GetStats();
         s.SetCounter("HP",s.GetCounter("HP_max")-s.GetCounter("HPPickupsReserve"));
@@ -563,6 +604,7 @@ xr.reduxTick <- function(world,pc,data,now,inMenu)
         r.id=data.reduxId;
         r.result=2;
         r.error="";
+        r.reason=0;
         local action=data.reduxAction;
         if (action in reduxMaps) {
             if (!inMenu || area || r.pending || ::QSaveGameSystem.IsOperating()) {
@@ -575,13 +617,13 @@ xr.reduxTick <- function(world,pc,data,now,inMenu)
             r.result=1;
         } else if (r.map && pc && world.GetUser().qm_SurvivalMode) {
             if (reduxTool(world,pc,reduxView(world,data),action)) r.result=1;
-            else if (!r.error.len()) reduxRefuse("no valid target for tool "+action);
-        } else reduxRefuse("sandbox not ready");
+            else if (!r.error.len()) reduxRefuse("no valid target for tool "+action,4);
+        } else reduxRefuse("sandbox not ready",5);
     } catch (e) {
         r.result=2;
+        r.reason=6;
         r.held=null;
         r.error=e.tostring();
-        if (!r.warned) ::print("Dimobox Redux sandbox: "+r.error+"\n");
-        r.warned=true;
+        ::print("Dimobox Redux sandbox: "+r.error+"\n");
     }
 };

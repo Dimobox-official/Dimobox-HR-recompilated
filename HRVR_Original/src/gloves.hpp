@@ -3,6 +3,7 @@
 #include <memory>
 #include <cstdint>
 #include "vr.h"
+#include "tracking.hpp"
 #include "weapon_catalog.hpp"
 
 struct GloveInfo {
@@ -23,11 +24,15 @@ struct GloveInfo {
     int achievementIndex = 0, achievementStars = 0;
     float achievementAge = 0.f;
     int terminal = 0;
+    int upgrade=0,upgradeStatus=0;
     int hl2Weapon = 0, selectedId = 0;
     const WeaponCatalog* catalog = nullptr;
     bool flat = false, arsenal = false;
     int highlighted = 0, reserve = 0;
     float reloadProgress = -1.f, hl2Speed = 0.f, hl2Yaw = 0.f, hl2Pitch = 0.f;
+    tracking::Vec laserOffset{};
+    float laserLength=0.f;
+    tracking::Vec menuBeamStart{},menuBeamEnd{};
 };
 
 // Render after the scene has been projected into an XR eye. No compositor

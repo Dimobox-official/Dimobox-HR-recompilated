@@ -54,4 +54,28 @@ click(0);click(2);click(2);assert(a.hits==5 && !a.choice && a.points==1 && a.unl
 a.over="";click(0);click(1);assert(a.hits==5);
 bridge.updateTerminal(w,false,null,38.0);
 assert(!bridge.terminalState && !bridge.panelArmed);
+local upgrades={kin_0_1={Active=false}};
+w.actor <- {qm_Template={Upgrades=upgrades}};
+w.GetPC <- function(){return actor;};
+w.user <- {
+    points=1, bought=0,
+    CanBuyUpgrade=function(id) : (upgrades) {return id in upgrades && !upgrades[id].Active && points>0;},
+    BuyUpgrade=function(id) : (upgrades) {
+        if(!CanBuyUpgrade(id))return false;
+        upgrades[id].Active=true;
+        points--;
+        bought++;
+        return true;
+    }
+};
+w.GetUser <- function(){return user;};
+data.upgrade <- 2;
+click(2);assert(!w.user.bought);
+click(0);click(2);assert(bridge.terminalState==2 && !w.user.bought);
+click(2);assert(!w.user.bought);
+click(0);click(3);assert(bridge.terminalState==1 && !w.user.bought);
+click(0);click(2);click(0);click(2);click(2);
+assert(w.user.bought==1 && w.user.points==0 && bridge.hudUpgradeStatus==3);
+bridge.updateTerminal(w,false,null,38.0);
+assert(!bridge.hudUpgrade && !bridge.hudUpgradePending);
 ::print("XR terminal: native group, prompt, cancel, confirm, off-screen, tracking loss and exit passed\n");

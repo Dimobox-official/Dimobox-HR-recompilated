@@ -45,11 +45,10 @@ struct Bridge {
         device=reinterpret_cast<ID3D11Device*>(rt->get_device()->get_native());
         controls.settings.load();
         controls.motion.eyeCm=std::clamp(int(GetPrivateProfileIntW(L"VR",L"EyeHeightCm",185,L".\\DimoboxVR.ini")),140,205);
-        controls.motion.reticle=std::clamp(int(GetPrivateProfileIntW(L"VR",L"ReticlePercent",50,L".\\DimoboxVR.ini")),0,100);
         mod=mods::enabled();flat=mod && !preview && GetEnvironmentVariableW(L"DIMOBOX_MOD_FLAT",nullptr,0)>0;
-        vrLog("Dimobox Redux 0.6.3  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
-        if(!flat) vrLog("VR standing eyes=%d cm, reticle=%d%%, vertical FOV=%.1f",
-                         controls.motion.eyeCm,controls.motion.reticle,controls.settings.vfov);
+        vrLog("Dimobox Redux 0.6.4  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
+        if(!flat) vrLog("VR standing eyes=%d cm, vertical FOV=%.1f",
+                         controls.motion.eyeCm,controls.settings.vfov);
         if(!device || (!flat && !renderer.init(device))) return false;
         started=GetTickCount64();
         showGloves=(flat || controls.settings.gloves) && gloves.init(device,".",flat);
@@ -234,7 +233,8 @@ struct Bridge {
             if(headset.ended()) {failed=true;headset.shutdown();}
             return;
         }
-        if(mod && f.render)controls.drawMods(owner,color,hwnd);
+        auto* spawnSurface=mod && f.render ? renderer.spawnSurface() : nullptr;
+        if(mod && f.render)controls.drawMods(owner,color,hwnd,spawnSurface);
         if(!f.render || !capture(color,desc)) {
             controls.suspend();
             headset.end();
@@ -242,21 +242,21 @@ struct Bridge {
         }
         EyeView eyes[2]{};
         eyes[0].menu=true;
-        if(here && headset.focused()) controls.step(hwnd,f,headset.actions,aspect,eyes[0]);
+        if(here && headset.focused()) controls.step(hwnd,f,headset.actions,aspect,eyes[0],spawnSurface!=nullptr);
         else controls.suspend();
         eyes[1]=eyes[0];
         float sep=tracking::separation(f)*controls.settings.separation;
         for(int i=0;i<2;++i) {
             auto& e=eyes[i];
             e.shift=i?-sep:sep;
-            if(e.menu) e.panel=controls.mainScreen.forEye(f.eye[i]);
+            if(e.menu || e.spawn) e.panel=controls.mainScreen.forEye(f.eye[i]);
             e.vfov=controls.settings.vfov;
             e.left=f.fov[i][0];e.right=f.fov[i][1];e.up=f.fov[i][2];e.down=f.fov[i][3];
             if(here && headset.focused() && !showGloves && controls.settings.markers)
                 for(int h=0;h<2;++h) tracking::marker(f.eye[i],f.hand[h],e.hands[h]);
         }
         GloveInfo display=controls.motion.info;
-        if(eyes[0].menu || controls.driving()) display=GloveInfo{};
+        if(eyes[0].menu || eyes[0].spawn || controls.driving()) display=GloveInfo{};
         else if(display.terminal) {
             // Restore free hand poses so the gun cannot obscure the terminal.
             display.drawGun=display.drawBlade=display.twoHand=display.wheel=display.arsenal=false;
@@ -266,9 +266,19 @@ struct Bridge {
             controls.motion.fitToHandle(f);
             controls.motion.fitToGun(f);
         }
+        if((eyes[0].spawn || (eyes[0].menu && !eyes[0].cinema)) && eyes[0].cursorX>=0 &&
+           controls.mainScreen.anchor.ok){
+            const auto& aim=f.hand[eyes[0].spawn?1:controls.menuHand].aim;
+            const auto& anchor=controls.mainScreen.anchor;
+            if(aim.ok){
+                auto point=tracking::rotate(anchor,tracking::pointerRay(anchor,aim,true,0,controls.mainScreen.distance()));
+                display.menuBeamStart={aim.p[0],aim.p[1],aim.p[2]};
+                display.menuBeamEnd={point.x+anchor.p[0],point.y+anchor.p[1],point.z+anchor.p[2]};
+            }
+        }
         display.english=controls.settings.english;
         display.hudTimeMs=GetTickCount64();
-        headset.end(&renderer,eyes,showGloves && here && headset.focused()?&gloves:nullptr,&f,&display);
+        headset.end(&renderer,eyes,showGloves && here && headset.focused() && !eyes[0].cinema?&gloves:nullptr,&f,&display);
         if(!succeeded && !headset.ended()) {
             vrLog("First XR projection submitted");
             succeeded=true;

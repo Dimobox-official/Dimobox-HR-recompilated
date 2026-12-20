@@ -30,6 +30,7 @@ class Controls {
     bool hasFeedback=false;
     unsigned trackingMask=4;
     bool support=false;
+    bool upgradeStick=false;
     ULONGLONG lastTime=0, lastRead=0, lastAck=0;
     float lastPitch=0, remainderX=0,remainderY=0;
     void setKey(unsigned code,bool on);
@@ -41,6 +42,7 @@ class Controls {
     void release();
 public:
     tracking::MenuPlane mainScreen;
+    int menuHand=1;
     ModMenu menu;
     ModOptions options;
     bool modsEnabled=false,flat=false;
@@ -48,11 +50,11 @@ public:
     bool driving() const { return script && playing && feedback.vehicle!=0; }
     void startMods(ID3D11Device* device,bool isFlat,bool hasModels);
     void stepFlat(bool focused,Actions& actions,reshade::api::effect_runtime* rt);
-    void drawMods(reshade::api::effect_runtime* rt,ID3D11Texture2D* color,HWND hwnd);
+    void drawMods(reshade::api::effect_runtime* rt,ID3D11Texture2D* color,HWND hwnd,ID3D11Texture2D* spawnSurface=nullptr);
     motion::Motion motion;
     Settings settings;
     // Auto, forced gameplay (mouse fallback), forced screen.
     int mode=0;
-    void step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect, EyeView& out);
+    void step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect, EyeView& out,bool floatingSpawn=false);
     void suspend();
 };

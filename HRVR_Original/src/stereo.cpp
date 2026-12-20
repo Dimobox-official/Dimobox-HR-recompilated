@@ -18,7 +18,7 @@ struct Params {
     float pointer[4];
     float hands[2][4];
     float panel[3][4];
-    float optics[4];   // tangent per pixel, reticle angular radius, reconstruction, reserved
+    float optics[4];   // reserved, reserved, reconstruction, spawn overlay flag
 };
 static_assert(sizeof(Params) == 160, "HLSL constant layout");
 
@@ -31,6 +31,7 @@ cbuffer Projection : register(b0) {
 };
 Texture2D<float4> scene : register(t0);
 Texture2D<float> depth : register(t1);
+Texture2D<float4> spawnPanel : register(t2);
 SamplerState filtered : register(s0);
 SamplerState nearest : register(s1);
 struct Vertex {
@@ -148,6 +149,26 @@ float3 sceneColor(float2 src) {
     return clamp(c + detail, min(c,min(min(l,r),min(t,b))), max(c,max(max(l,r),max(t,b))));
 }
 
+float2 panelHit(float2 dir) {
+    float3 v=dir.x*panel[0].xyz+dir.y*panel[1].xyz+panel[2].xyz;
+    float distance=1+panel[2].w;
+    if(v.z>=-.001 || distance<=0)return float2(-10,-10);
+    return float2(panel[0].w,panel[1].w)-v.xy*(distance/v.z);
+}
+float3 drawSpawnPanel(float2 dir,float3 rgb) {
+    // Match tracking::menuHalfWidth with the overlay's 1600x900 canvas.
+    float2 uv=.5+panelHit(dir)*float2(.5/(.59*(16.0/9.0)),-.5/.59);
+    if(any(uv<0) || any(uv>1))return rgb;
+    float4 rgba=spawnPanel.SampleLevel(filtered,uv,0);
+    float3 light=pow(saturate(rgba.rgb/max(rgba.a,.0001)),2.2);
+    rgb=lerp(rgb,light,rgba.a);
+    if(pointer.x>=0 && rgba.a>.1) {
+        float d=length((uv-pointer.xy)*float2(16.0/9.0,1));
+        float ring=1-smoothstep(.0012,.0030,abs(d-.008));
+        rgb=lerp(rgb,float3(.3,1,1),ring);
+    }
+    return rgb;
+}
 float4 ps(Vertex input) : SV_Target {
     float2 dir = rays.xz + input.uv * rays.yw;
     [branch] if(input.radio>0) {
@@ -166,13 +187,20 @@ float4 ps(Vertex input) : SV_Target {
         // current eye ray with z = -1 in units of the menu distance.
         float3 v = dir.x*panel[0].xyz + dir.y*panel[1].xyz + panel[2].xyz;
         float distanceToScreen = 1 + panel[2].w;
-        if (v.z >= -0.001 || distanceToScreen <= 0) return float4(handMarkers(dir,0),1);
+        if (v.z >= -0.001 || distanceToScreen <= 0) return float4(handMarkers(dir,frame.w==3 ? .014 : 0),1);
         ray = float2(panel[0].w,panel[1].w) - v.xy*(distanceToScreen/v.z);
     } else {
         ray = float2(dir.x*lens.z - dir.y*lens.w, dir.x*lens.w + dir.y*lens.z);
     }
     float2 uv = 0.5 + ray * lens.xy;
-    if (any(uv < 0) || any(uv > 1)) return float4(handMarkers(dir,0),1);
+    if (any(uv < 0) || any(uv > 1)) {
+        float3 rgb=optics.w>0?drawSpawnPanel(dir,0):0;
+        if(frame.w==3) {
+            float edge=min(min(abs(uv.x),abs(uv.x-1)),min(abs(uv.y),abs(uv.y-1)));
+            rgb=float3(.012,.015,.020)+float3(.019,.032,.05)*(1-smoothstep(0,.1,edge));
+        }
+        return float4(handMarkers(dir,rgb),1);
+    }
     float2 src = uv;
     [branch] if (frame.z != 0) src.x = eyeX(uv);
     float3 rgb = sceneColor(src);
@@ -180,23 +208,15 @@ float4 ps(Vertex input) : SV_Target {
         float2 edge = min(min(uv, 1-uv), min(src, 1-src));
         rgb *= smoothstep(0, 0.025, min(edge.x, edge.y));
     }
-    if (pointer.x >= 0 && frame.w > 0) {
+    if (pointer.x >= 0 && frame.w > 0 && frame.w!=3) {
         float dist = length((uv - pointer.xy) * frame.xy) / frame.y;
         float radius = 0.010;
         float width = 0.002;
         float ring = abs(dist - radius);
         rgb *= 0.15 + 0.85 * smoothstep(width, 2.5 * width, ring);
         rgb = lerp(rgb, float3(0.35, 1, 1), 1 - smoothstep(0.5 * width, 1.5 * width, ring));
-    } else if (pointer.x >= 0 && optics.y > 0) {
-        // Use the same angular reticle in both eyes, independent of the
-        // game resolution, aspect and FOV. Leave the aim point hollow.
-        float dist = length((uv - pointer.xy) / lens.xy);
-        float px = optics.x, radius = max(optics.y, 1.5*px);
-        float width = max(radius*.19, .5*px);
-        float ring = abs(dist - radius);
-        rgb *= .30 + .70 * smoothstep(width, width+px, ring);
-        rgb = lerp(rgb,float3(.35,1,1),1-smoothstep(width-.5*px,width+.5*px,ring));
     }
+    if(optics.w>0)rgb=drawSpawnPanel(dir,rgb);
     return float4(handMarkers(dir,rgb), 1);
 }
 )hlsl";
@@ -284,8 +304,11 @@ struct Stereo::State {
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> linear, point;
     Snapshot color, depth;
+    ComPtr<ID3D11Texture2D> spawnTexture;
+    ComPtr<ID3D11ShaderResourceView> spawnView;
+    bool spawnFailed=false;
     bool captured = false, stereo = false, radio = true;
-    float reticle = 0, sharpness = 0;
+    float sharpness = 0;
     int depthRecovery = 0;
 
     bool copyDepth(ID3D11ShaderResourceView* source) {
@@ -326,7 +349,6 @@ bool Stereo::init(ID3D11Device* device) {
         int n=int(GetPrivateProfileIntW(L"VR",name,fallback,L".\\DimoboxVR.ini"));
         return std::clamp(n,0,100)*.01f;
     };
-    s->reticle = std::tan(percentage(L"ReticlePercent",50) * (3.14159265f/360));
     s->sharpness = percentage(L"Sharpness",40);
     device->GetImmediateContext(&s->immediate);
     if (!ok(device->CreateDeferredContext(0, &s->commands), "deferred context")) return false;
@@ -376,6 +398,24 @@ bool Stereo::capture(ID3D11Texture2D* color, ID3D11ShaderResourceView* depth) {
     return true;
 }
 
+ID3D11Texture2D* Stereo::spawnSurface() {
+    if(!state_ || state_->spawnFailed)return nullptr;
+    auto& s=*state_;
+    if(!s.spawnTexture) {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width=1600; desc.Height=900;
+        desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+        desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.BindFlags=D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if(!ok(s.device->CreateTexture2D(&desc,nullptr,&s.spawnTexture),"spawn surface") ||
+           !ok(s.device->CreateShaderResourceView(s.spawnTexture.Get(),nullptr,&s.spawnView),"spawn surface view")){
+            s.spawnFailed=true;
+            return nullptr;
+        }
+    }
+    return s.spawnTexture.Get();
+}
+
 bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye) {
     if (!state_ || !state_->captured || !dest) return false;
     State& s = *state_;
@@ -389,7 +429,7 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
     float aspect = float(s.color.width) / s.color.height;
     float halfW, halfH, roll = 0, shift = 0;
     if (eye.menu) {
-        halfW = tracking::menuHalfWidth(aspect,eye.spawn);
+        halfW = eye.cinema ? tracking::cinemaHalfWidth : tracking::menuHalfWidth(aspect,eye.spawn);
         halfH = halfW / aspect;
     } else {
         if (!(eye.vfov > 0 && eye.vfov < 180) || !std::isfinite(eye.roll)) return false;
@@ -403,10 +443,11 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
     float sourcePixels = pixel * s.color.height / (2*halfH);
     float detail = eye.menu ? 0.f : s.sharpness * std::clamp((1-sourcePixels)*8.f,0.f,1.f);
     bool pointer = eye.cursorX >= 0 && eye.cursorX <= 1 && eye.cursorY >= 0 && eye.cursorY <= 1;
+    const bool spawn=eye.spawn && !eye.menu && eye.panel.active && s.spawnView;
     Params params{{l, r-l, u, d-u}, {0.5f/halfW, -0.5f/halfH, std::cos(roll), std::sin(roll)},
-        {float(s.color.width),float(s.color.height),shift,eye.menu ? (eye.panel.active ? 2.f : 1.f) : 0.f},
+        {float(s.color.width),float(s.color.height),shift,eye.menu ? (eye.panel.active ? (eye.cinema?3.f:2.f) : 1.f) : 0.f},
         {pointer ? eye.cursorX : -1.f, eye.cursorY, s.radio ? 1.f : 0.f, 0},{},{},
-        {pixel,s.reticle,detail,0}};
+        {0,0,detail,float(spawn)}};
     std::memcpy(params.hands,eye.hands,sizeof params.hands);
     std::memcpy(params.panel,eye.panel.basis,sizeof params.panel);
     D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
@@ -417,7 +458,7 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
 
     ID3D11DeviceContext* ctx = s.commands.Get();
     D3D11_VIEWPORT viewport{0, 0, float(out.Width), float(out.Height), 0, 1};
-    ID3D11ShaderResourceView* inputs[]{s.color.view.Get(), shift ? s.depth.view.Get() : nullptr};
+    ID3D11ShaderResourceView* inputs[]{s.color.view.Get(), shift ? s.depth.view.Get() : nullptr, spawn?s.spawnView.Get():nullptr};
     ID3D11SamplerState* samplers[]{s.linear.Get(), s.point.Get()};
     ctx->UpdateSubresource(s.constants.Get(), 0, nullptr, &params, 0, 0);
     ctx->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
@@ -427,7 +468,7 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
     ctx->VSSetShaderResources(0, 1, inputs);
     ctx->VSSetConstantBuffers(0, 1, s.constants.GetAddressOf());
     ctx->PSSetShader(s.ps.Get(), nullptr, 0);
-    ctx->PSSetShaderResources(0, 2, inputs);
+    ctx->PSSetShaderResources(0, 3, inputs);
     ctx->PSSetSamplers(0, 2, samplers);
     ctx->PSSetConstantBuffers(0, 1, s.constants.GetAddressOf());
     ctx->Draw(3, 0);

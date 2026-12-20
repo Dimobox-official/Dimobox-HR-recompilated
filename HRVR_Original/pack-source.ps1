@@ -7,7 +7,7 @@ Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $PSScriptRoot 'dist'
-$output = Join-Path $dist 'Dimobox-HR-Mods-0.6.3-Source.zip'
+$output = Join-Path $dist 'Dimobox-HR-Mods-0.6.4-Source.zip'
 $files = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 $utf8 = [Text.UTF8Encoding]::new($false,$true)
 

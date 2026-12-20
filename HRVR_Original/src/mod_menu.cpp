@@ -509,7 +509,7 @@ struct SpawnBrowser {
     std::vector<Entry> entries;
     std::vector<int> matches;
     const void* source=nullptr;
-    int group=0,page=0,focus=0,result=0;
+    int group=0,page=0,focus=0,result=0,reason=0;
     int keyFocus=-1;
     static constexpr char keys[]="1234567890QWERTYUIOPASDFGHJKL<ZXCVBNM _+";
     static Area keyBox(int i){return {247.f+(i%10)*111,267.f+(i/10)*95,105,87};}
@@ -642,14 +642,23 @@ struct SpawnBrowser {
     void toast(Painter& p,bool en,bool vr,bool pad) const {
         const wchar_t* prompt=vr?(en?L"Press left stick   Spawn menu":L"Нажми левый стик   Меню спавна"):
             pad?(en?L"Y   Spawn menu":L"Y   Меню спавна"):(en?L"F4   Spawn menu":L"F4   Меню спавна");
-        auto text=result==1?(en?L"Done":L"Готово"):result==2?(en?L"Command failed":L"Не удалось выполнить"):prompt;
+        const wchar_t* failures[][2]={
+            {L"Не удалось выполнить",L"Command failed"},
+            {L"Освободи место перед собой",L"Find a clear spot"},
+            {L"Шаблон недоступен на этой карте",L"Template unavailable on this map"},
+            {L"Достигнут лимит объектов",L"Object limit reached"},
+            {L"Нет подходящей цели",L"No valid target"},
+            {L"Команда сейчас недоступна",L"Command unavailable right now"},
+            {L"Ошибка движка при выполнении",L"Engine error"}
+        };
+        auto text=result==1?(en?L"Done":L"Готово"):result==2?failures[std::clamp(reason,0,6)][en]:prompt;
         auto c=result==2?orange:blue;
         p.box(607,113,386,56,color(0x061d2a,238));
         p.outline({607,113,386,56},1.6f,c);
         p.text(text,800,141,21,c,.5f,360);
     }
-    void paint(Painter& p,bool en,bool vr,bool pad) const {
-        p.box(-p.space.left,-p.space.top,p.space.w,p.space.h,color(0x010b13,172));
+    void paint(Painter& p,bool en,bool vr,bool pad,bool floating) const {
+        if(!floating)p.box(-p.space.left,-p.space.top,p.space.w,p.space.h,color(0x010b13,172));
         p.box(215,80,1170,740,color(0x061620,252));p.outline({215,80,1170,740},1.5f,border);
         p.box(215,80,1170,5,blue);
         p.stack(269,131,blue);
@@ -738,7 +747,7 @@ struct ModMenu::State {
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> vertices;
     ComPtr<ID3D11SamplerState> sampler;
-    ComPtr<ID3D11BlendState> blend;
+    ComPtr<ID3D11BlendState> blend,panelBlend;
     ComPtr<ID3D11RasterizerState> raster;
     Font font;
     Canvas space;
@@ -779,7 +788,7 @@ struct ModMenu::State {
         opened=false;selected=0;scripts=false;maps=false;redux=false;page=0;browser.keyFocus=-1;
     }
     bool render(ID3D11Texture2D* target,const D3D11_TEXTURE2D_DESC& desc,
-                const ModOptions& o,bool vr,int entry,float x,float y) {
+                const ModOptions& o,bool vr,int entry,float x,float y,bool floating=false) {
         D3D11_RENDER_TARGET_VIEW_DESC rt{};
         rt.Format=desc.Format;
         if(rt.Format==DXGI_FORMAT_R8G8B8A8_TYPELESS) rt.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -791,7 +800,7 @@ struct ModMenu::State {
         if(FAILED(commands->Map(vertices.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped))) return false;
         Painter p{font,space,static_cast<Vertex*>(mapped.pData)};
         if(inArena) {
-            if(opened)browser.paint(p,o.english,vr,pad);
+            if(opened)browser.paint(p,o.english,vr,pad,floating);
             else browser.toast(p,o.english,vr,pad);
         }
         else if(opened) p.panel(o,selected,vr,pad,scripts,page,maps,redux);
@@ -800,7 +809,11 @@ struct ModMenu::State {
         commands->Unmap(vertices.Get(),0);
         D3D11_VIEWPORT viewport{0,0,float(desc.Width),float(desc.Height),0,1};
         commands->OMSetRenderTargets(1,view.GetAddressOf(),nullptr);
-        commands->OMSetBlendState(blend.Get(),nullptr,~0u);
+        if(floating){
+            constexpr float transparent[4]{};
+            commands->ClearRenderTargetView(view.Get(),transparent);
+        }
+        commands->OMSetBlendState(floating?panelBlend.Get():blend.Get(),nullptr,~0u);
         commands->RSSetState(raster.Get());
         commands->RSSetViewports(1,&viewport);
         UINT stride=sizeof(Vertex),offset=0;
@@ -868,6 +881,8 @@ bool ModMenu::init(ID3D11Device* device) {
        FAILED(device->CreateBlendState(&blend,&s->blend)) ||
        FAILED(device->CreateRasterizerState(&rs,&s->raster)) ||
        FAILED(device->CreateSamplerState(&samp,&s->sampler))) return false;
+    rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+    if(FAILED(device->CreateBlendState(&blend,&s->panelBlend)))return false;
     state_=std::move(s);
     vrLog("Mods UI ready");
     return true;
@@ -891,7 +906,7 @@ void ModMenu::navigate(bool prev,bool next,bool select,bool cancel,bool toggle,f
 }
 
 bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target,
-                   bool mainMenu,bool vr,ModOptions& options) {
+                   bool mainMenu,bool vr,ModOptions& options,ID3D11Texture2D* spawnSurface) {
     if(!state_) return false;
     auto& s=*state_;
     unsigned input=s.remote;
@@ -912,6 +927,7 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
     }
     if(arena && options.reduxResult) {
         s.browser.result=options.reduxResult;
+        s.browser.reason=options.reduxReason;
         options.reduxResult=0;
         s.browser.noticeUntil=GetTickCount64()+2300;
     }
@@ -919,6 +935,12 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
     target->GetDesc(&desc);
     if(!desc.Width || !desc.Height) return false;
     s.space.size(float(desc.Width),float(desc.Height));
+    D3D11_TEXTURE2D_DESC panelDesc{};
+    const bool floating=arena && vr && spawnSurface;
+    if(floating){
+        spawnSurface->GetDesc(&panelDesc);
+        s.space.size(float(panelDesc.Width),float(panelDesc.Height));
+    }
     if(!s.main && mainMenu) vrLog("Mods and maps buttons visible");
     s.main=mainMenu;
     float u=pointed?s.u:-1,v=pointed?s.v:-1;
@@ -981,7 +1003,9 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
         bool capture=s.mouse.capture(wasOpen||s.opened,!vr && mouseHeld);
         if(runtime && focused && capture)runtime->block_input_next_frame();
         if(!s.opened && GetTickCount64()>=s.browser.noticeUntil)return false;
-        if(!s.render(target,desc,options,vr,-1,x,y)) {
+        if(floating && !s.opened)s.space.size(float(desc.Width),float(desc.Height));
+        if(!s.render(floating && s.opened?spawnSurface:target,
+                     floating && s.opened?panelDesc:desc,options,vr,-1,x,y,floating && s.opened)) {
             vrLog("Redux spawn panel render failed");
             s.close();
         }

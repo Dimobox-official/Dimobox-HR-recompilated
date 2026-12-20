@@ -6,12 +6,18 @@ xr.terminalState <- 0; // 1 screen, 2 confirmation, 3 cursor outside panel
 xr.panelId <- -1;
 xr.panelScan <- -1.0;
 xr.panelArmed <- false;
+xr.hudUpgrade <- 0;
+xr.hudUpgradeStatus <- 0; // 0 unavailable, 1 locked, 2 available, 3 purchased
+xr.hudUpgradePending <- false;
 xr.resetTerminal <- function()
 {
     terminalState = 0;
     panelId = -1;
     panelScan = -1.0;
     panelArmed = false;
+    hudUpgrade=0;
+    hudUpgradeStatus=0;
+    hudUpgradePending=false;
 };
 
 xr.validPanel <- function(a)
@@ -80,6 +86,37 @@ xr.terminalClick <- function(a,button)
     return false;
 };
 
+xr.updateUpgradeHud <- function(world,data)
+{
+    local index=data.upgrade-1;
+    local group=["kin","el","misc"][index/15];
+    local id=group+"_"+((index%15)/3)+"_"+(index%3);
+    if (hudUpgrade!=data.upgrade) {
+        hudUpgrade=data.upgrade;
+        hudUpgradePending=false;
+        panelArmed=false;
+    }
+    local actor=world.GetPC(), user=world.GetUser(), upgrades=actor.qm_Template.Upgrades;
+    hudUpgradeStatus=!(id in upgrades) ? 0 : upgrades[id].Active ? 3 : user.CanBuyUpgrade(id) ? 2 : 1;
+    if (hudUpgradeStatus!=2) hudUpgradePending=false;
+    terminalState=hudUpgradePending ? 2 : 1;
+    if (!data.hands[1].valid) {panelArmed=false;return;}
+    if (!data.terminalButton) {panelArmed=true;return;}
+    if (!panelArmed) return;
+    panelArmed=false;
+    if (data.terminalButton==3) {
+        hudUpgradePending=false;
+    } else if (hudUpgradeStatus==2) {
+        if (hudUpgradePending) {
+            if (user.BuyUpgrade(id)) {hudUpgradeStatus=3;contactR++;}
+            hudUpgradePending=false;
+        } else {
+            hudUpgradePending=true;
+        }
+    }
+    terminalState=hudUpgradePending ? 2 : 1;
+};
+
 xr.updateTerminal <- function(world,active,data,now)
 {
     if (!active) {
@@ -88,6 +125,15 @@ xr.updateTerminal <- function(world,active,data,now)
     }
     terminalState = 3;
     local a = terminalPanel(world,now);
+    if (a && data && "upgrade" in data && a.GetPrivateVal("choice")==null) {
+        updateUpgradeHud(world,data);
+        return;
+    }
+    if (hudUpgrade) {
+        hudUpgrade=hudUpgradeStatus=0;
+        hudUpgradePending=false;
+        panelArmed=false;
+    }
     if (!a || a.GetCursorPosition().Z == 0.0) { panelArmed = false; return; }
     terminalState = a.GetPrivateVal("choice") != null ? 2 : 1;
     if (!data || !("terminalButton" in data) || !data.hands[1].valid) {

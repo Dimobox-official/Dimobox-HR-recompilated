@@ -73,7 +73,8 @@ xr.catalogRefresh <- function(world,now)
             // Keep the slot even when a resource is absent. Removing a
             // row would silently retarget all following action numbers.
             try {
-                if (reduxSpawnError(t,key,assets)) group="Unavailable";
+                if (reduxSpawnError(t,key,assets))
+                    group=reduxHasPreviewMesh(t,assets) ? "Models" : "Unavailable";
             } catch (ignored) { group="Unavailable"; }
             index[key] <- group;
             keys.push(key);

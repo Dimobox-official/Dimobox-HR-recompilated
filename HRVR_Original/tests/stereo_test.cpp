@@ -267,16 +267,39 @@ int main(int argc,char** argv) {
     const int sharpness=int(GetPrivateProfileIntW(L"VR",L"Sharpness",40,L".\\DimoboxVR.ini"));
     if(sharpness>=40) check(dark<109 && bright>170,"magnified details exceed bilinear contrast");
     if(sharpness<=0) check(std::abs(dark-109)<3 && std::abs(bright-170)<3,"linear fallback");
-    const int percent=int(GetPrivateProfileIntW(L"VR",L"ReticlePercent",50,L".\\DimoboxVR.ini"));
+
     for(float fov:{75.f,95.f,110.f}) {
         crop(1.f/920,fov);
         eye.cursorX=eye.cursorY=.5f;
+
         draw(0);
-        check(green(0)<160,"hollow aim point");
-        if(percent==50) check(green(4)>240 && green(8)<200,"half-degree angular reticle");
-        if(percent<=0) check(green(4)<200 && green(8)<200,"disabled reticle");
+        check(green(4)<200 && green(8)<200,"gameplay has no screen reticle");
     }
-    std::printf("Depth recovery and angular reticle passed. Magnified edge %d..%d.\n",dark,bright);
+    auto* overlay=stereo.spawnSurface();
+    check(overlay!=nullptr,"separate spawn texture");
+    ComPtr<ID3D11RenderTargetView> overlayTarget;
+    check(SUCCEEDED(device->CreateRenderTargetView(overlay,nullptr,&overlayTarget)),"spawn surface RTV");
+    constexpr float clear[4]{};
+    ctx->ClearRenderTargetView(overlayTarget.Get(),clear);
+    check(stereo.capture(source.Get(),srv.Get()),"scene behind spawn panel");
+    eye={-h,h,h,-h,0,95.f,0,false};
+    draw(0);
+    unsigned background=pixel(W/2,H/2);
+    panel.update(true,true,center);
+    eye.spawn=true;eye.panel=panel.forEye(center);
+    draw(0);
+    check(pixel(W/2,H/2)==background,"transparent spawn surface preserves the scene");
+    constexpr float opaqueRed[4]={1,0,0,1};
+    ctx->ClearRenderTargetView(overlayTarget.Get(),opaqueRed);
+    draw(0);
+    check((pixel(W/2,H/2)&0xffffff)==255,"spawn surface composites over the game");
+    eye.spawn=false;eye.menu=eye.cinema=true;
+    panel.update(true,true,center,true);
+    eye.panel=panel.forEye(center);
+    check(eye.panel.active && panel.distance()==2.4f,"cinema locked at 2.4 metres");
+    draw(0);
+    check((pixel(W/2,H/2)&255)>105,"film screen appears in front of user");
+    std::printf("Cinema, spawn overlay, hidden screen reticle and depth recovery passed. Magnified edge %d..%d.\n",dark,bright);
     D3D11_VIEWPORT after{};
     UINT count = 1;
     ctx->RSGetViewports(&count, &after);
