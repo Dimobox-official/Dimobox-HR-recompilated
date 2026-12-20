@@ -463,11 +463,35 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
             for(int i=0;i<info.achievementStars;++i)
                 rect((i-(info.achievementStars-1)*.5f)*.037f-.014f,.419f,.028f,.006f,gold);
         }
-        if(info.terminal) {
+        if(info.terminal && info.upgrade) {
+            constexpr const wchar_t* groups[][2]={{L"Кинетика",L"Kinetic"},{L"Энергетика",L"Energy"},{L"Костюм",L"Suit"}};
+            constexpr const wchar_t* names[][2]={
+                {L"Пулемёт",L"Minigun"},{L"Дробовик",L"Shotgun"},{L"Ракетница",L"Launcher"},
+                {L"Гранатомёт",L"Grenade launcher"},{L"Липкие мины",L"Sticky mines"},
+                {L"Плазменная пушка",L"Plasma gun"},{L"Разрядник",L"Electric gun"},{L"Лазер",L"Laser"},
+                {L"Плазменные гранаты",L"Plasma grenades"},{L"Умное оружие",L"Smartgun"},
+                {L"Радар",L"Radar"},{L"Режим G.O.D.",L"G.O.D. mode"},{L"Здоровье",L"Health"},
+                {L"Энергия",L"Energy reserves"},{L"Щит",L"Shield"}
+            };
+            const int index=std::clamp(info.upgrade-1,0,44), tier=index%3;
+            const auto group=std::wstring(groups[index/15][en])+L"   /   "+std::to_wstring(info.skillPoints)+(en?L" points":L" очков");
+            auto name=std::wstring(names[index/3][en])+(tier?(en?L"   /   Upgrade ":L"   /   Улучшение ")+std::to_wstring(tier):L"");
+            const wchar_t* status=info.terminal==2?(en?L"Install for 1 point?   A / RT   Yes     B   Back":L"Установить за 1 очко?   A / курок   Да     B   Назад"):
+                info.upgradeStatus==3?(en?L"Installed":L"Установлено"):
+                info.upgradeStatus==2?(en?L"A / RT   Install for 1 point":L"A / курок   Установить за 1 очко"):
+                info.upgradeStatus==1?(en?L"Needs points or a prerequisite":L"Нужны очки или предыдущее улучшение"):
+                (en?L"Unavailable":L"Недоступно");
+            rect(-.55f,.08f,1.10f,.42f,dark);
+            rect(-.55f,.08f,.009f,.42f,ice);
+            label(group.c_str(),0,.054f,ice,.041f,1.f);
+            label(name.c_str(),0,-.045f,white,.060f,1.f);
+            label(status,0,-.150f,info.upgradeStatus==2?gold:white,.040f,1.f);
+            label(en?L"Left stick   Browse     Y   Close":L"Левый стик   Выбор     Y   Закрыть",0,-.267f,ice,.036f,1.f);
+        } else if(info.terminal) {
             bool confirm=info.terminal==2,away=info.terminal==3;
             const wchar_t* instructions=confirm?(en?L"A   Confirm       B   Cancel":L"A   Подтвердить       B   Отмена"):
                 away?(en?L"Look at the terminal screen":L"Посмотри на экран терминала"):
-                (en?L"Aim with your head     RT / A   Select":L"Наведи взгляд     Курок / A   Выбрать");
+                (en?L"RT / A   Select     Y   Upgrade HUD":L"Курок / A   Выбрать     Y   Улучшения в HUD");
             auto points=std::wstring(en?L"POINTS   ":L"ОЧКИ   ")+std::to_wstring(info.skillPoints);
             rect(-.508f,-.412f,1.016f,.089f,{.004f,.015f,.026f,.94f});
             rect(-.508f,-.412f,.008f,.089f,{.05f,.85f,1,1});

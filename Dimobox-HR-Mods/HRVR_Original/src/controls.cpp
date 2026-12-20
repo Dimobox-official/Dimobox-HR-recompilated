@@ -1,4 +1,5 @@
 #include "controls.hpp"
+#include "hl2_models.hpp"
 #include <reshade.hpp>
 #include <cstdio>
 #include <cstdlib>
@@ -84,17 +85,18 @@ static bool readCatalog(ModOptions& o,int map,int count){
     return true;
 }
 void Controls::sandboxCommand(int command){
-    if(motion.reduxAction || !command)return;
+    if(!command)return;
+    if(motion.reduxAction){options.reduxResult=2;options.reduxReason=5;return;}
     motion.reduxId=motion.reduxId>=999999999?1:motion.reduxId+1;
     motion.reduxAction=command;
     sandboxSent=GetTickCount64();
     vrLog("Redux dispatch id=%d action=%d",motion.reduxId,command);
 }
-void Controls::drawMods(reshade::api::effect_runtime* rt,ID3D11Texture2D* color,HWND hwnd){
+void Controls::drawMods(reshade::api::effect_runtime* rt,ID3D11Texture2D* color,HWND hwnd,ID3D11Texture2D* spawnSurface){
     if(!modsEnabled)return;
     options.reduxActive=script && playing && options.sandbox && feedback.reduxMap!=0;
     if(!mainMenu()){
-        menu.draw(rt,color,false,!flat,options);
+        menu.draw(rt,color,false,!flat,options,spawnSurface);
         if(options.reduxActive && options.spawn)sandboxCommand(options.spawn);
         options.spawn=0;
         return;
@@ -240,9 +242,11 @@ void Controls::sampleAck(ULONGLONG now,Actions& actions) {
                 if(next.hl2!=feedback.hl2 || next.warned!=feedback.warned)
                     vrLog("Arsenal id=%d clip=%d reserve=%d warning=%d",next.hl2,next.ammo,next.reserve,next.warned);
                 if(next.reduxId==motion.reduxId && motion.reduxAction){
-                    vrLog("Redux result id=%d action=%d result=%d",next.reduxId,motion.reduxAction,next.reduxResult);
-                    if(motion.reduxAction>=3 && motion.reduxAction!=15 && motion.reduxAction!=16)
+                    vrLog("Redux result id=%d action=%d result=%d reason=%d",next.reduxId,motion.reduxAction,next.reduxResult,next.reduxReason);
+                    if(motion.reduxAction>=3 && motion.reduxAction!=15 && motion.reduxAction!=16){
                         options.reduxResult=next.reduxResult;
+                        options.reduxReason=next.reduxReason;
+                    }
                     motion.reduxAction=0;
                 }
                 if(next.reduxMap!=feedback.reduxMap){
@@ -261,7 +265,7 @@ void Controls::sampleAck(ULONGLONG now,Actions& actions) {
     }
     if(motion.reduxAction && now-sandboxSent>8000){
         vrLog("Redux action expired: %d",motion.reduxAction);
-        motion.reduxAction=0;options.reduxResult=2;
+        motion.reduxAction=0;options.reduxResult=2;options.reduxReason=5;
     }
     bool alive=lastAck && now-lastAck<850;
     if(script!=alive) vrLog("Squirrel heartbeat: %s",alive?"present":"expired");
@@ -274,15 +278,23 @@ void Controls::suspend() {
     if(enabled) publish(false,0,false,{0,0,-1});
     first=true; active=false; lastTime=lastAck=0; script=playing=false;
     motion.suspend(); hasFeedback=ownedWheel=false;
+    motion.info.laserOffset={};
+    motion.info.laserLength=0;
+    motion.spawnPanel=false;
+    motion.upgrade=motion.info.upgrade=0;
+    upgradeStick=false;
     remainderX=remainderY=0;
 }
-void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,EyeView& out) {
+void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,EyeView& out,bool floatingSpawn) {
     using namespace tracking;
     auto now=GetTickCount64();
     float dt=lastTime?float(now-lastTime)*.001f:0;
     lastTime=now;
     sampleAck(now,actions);
     const auto& left=f.hand[0]; const auto& right=f.hand[1];
+    motion.info.laserOffset={};
+    motion.info.laserLength=0;
+    motion.spawnPanel=false;
     const unsigned tracking=(left.grip.ok?1:0)|(right.grip.ok?2:0);
     if(tracking!=trackingMask){
         vrLog("Tracked Touch grips: left=%d right=%d",int(left.grip.ok),int(right.grip.ok));
@@ -292,8 +304,7 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         bool hit=state && !shortcuts[i]; shortcuts[i]=state;return hit;
     };
     auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
-    // Reserve the left stick for the sandbox, even during map transitions.
-    if(edge(0,down(VK_F9)||(!modsEnabled && left.click))) {
+    if(edge(0,down(VK_F9))) {
         mode=(mode+1)%3;
         vrLog("View mode: %s",mode==0?"auto":mode==1?"game":"screen");
         actions.haptic(0,.35f,.04f);
@@ -310,6 +321,32 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
     out.menu=!game;
     auto head=angles(f.head);
     const int terminal=game && script && playing ? feedback.terminal : 0;
+    const bool upgradeToggle=edge(3,left.b2);
+    if(!terminal) {
+        motion.upgrade=0;
+    }else if(motion.upgrade && (upgradeToggle || (right.b2 && terminal!=2))) {
+        motion.upgrade=0;
+        motion.terminal.blocked=true;
+    }else if(upgradeToggle && terminal!=2) {
+        motion.upgrade=1;
+        motion.terminal.blocked=true;
+        upgradeStick=true;
+    }
+    if(motion.upgrade){
+        const float x=left.sx,y=left.sy;
+        if(std::max(std::abs(x),std::abs(y))<.35f)upgradeStick=false;
+        else if(!upgradeStick && terminal!=2 && std::max(std::abs(x),std::abs(y))>.7f) {
+            upgradeStick=true;
+            const int prior=motion.upgrade-1;
+            motion.upgrade=std::abs(x)>std::abs(y) ?
+                1+((prior/15+(x>0?1:2))%3)*15+prior%15 :
+                1+(prior/15)*15+(prior%15+(y<0?1:14))%15;
+            motion.terminal.blocked=true;
+            actions.haptic(0,.15f,.02f);
+        }
+    }
+    motion.info.upgrade=motion.upgrade;
+    motion.info.upgradeStatus=feedback.upgrade==motion.upgrade?feedback.upgradeStatus:0;
     const bool sandbox=modsEnabled && game && options.reduxActive && !terminal;
     auto& input=arenaInput;
     input.update(sandbox,menu.open(),left,right,now);
@@ -321,14 +358,21 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         menu.navigate(!input.blockMove && left.sy>.6f,!input.blockMove && left.sy<-.6f,
                       !input.blockAccept && right.b1,!input.blockBack && (right.b2||left.menu),
                       input.toggle,input.blockMove?0.f:left.sx);
-        out.menu=true;out.spawn=true;out.roll=0;
+        out.menu=!floatingSpawn && menu.open();
+        out.spawn=menu.open();
+        out.roll=out.menu?0:head.roll;
         bool onPanel=right.aim.ok && mainScreen.anchor.ok &&
-            project(pointerRay(mainScreen.anchor,right.aim,true,0),aspect,settings.vfov,true,out.cursorX,out.cursorY,true);
+            project(pointerRay(mainScreen.anchor,right.aim,true,0),floatingSpawn?16.f/9.f:aspect,
+                    settings.vfov,true,out.cursorX,out.cursorY,true);
         menu.point(onPanel?out.cursorX:-1,onPanel?out.cursorY:-1,onPanel && rightTrigger && !input.blockClick);
         for(unsigned k=0;k<256;k++)if(keys[k] && k!=VK_F8)setKey(k,false);
+        turning.advance(head.yaw,0,false,dt,settings.snap);
+        lastPitch=head.pitch;
+        motion.update(f,dt,false,settings.hipDrop,settings.lean);
         motion.triggerBlock=true;
         motion.hl2Buttons=0;
-        publish(false,head.pitch,false,{0,0,-1});
+        motion.spawnPanel=true;
+        publish(true,head.pitch,false,{0,0,-1});
         return;
     }
     bool arsenalAvailable=!driving() && options.hl2 && game && script && playing && !terminal;
@@ -353,7 +397,9 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
     if(motion.wheel.moved) actions.haptic(motion.info.mainHand,.15f,.02f);
     if(motion.wheel.confirmed) actions.haptic(motion.info.mainHand,.30f,.04f);
     bool recenter=edge(2,down(VK_F10))||clickReleased;
-    mainScreen.update(!game && mainMenu(),first || recenter,f.head);
+    const bool nativeMenu=script && hasFeedback && (feedback.menuPage || feedback.mainMenu);
+    out.cinema=!game && !nativeMenu;
+    mainScreen.update(!game,first || recenter,f.head,out.cinema);
     if(first || recenter) {
         motion.suspend();
         turning.reset(head.yaw);
@@ -365,7 +411,7 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
     // Reattach the script only when the heartbeat is missing.
     if(modsEnabled)restartScript(true,now);
     else setKey(VK_F8,recenter && !script && !down(VK_F8));
-    bool stickBusy=customPage || right.click || motion.wheel.waitCenter;
+    bool stickBusy=customPage || right.click || motion.wheel.waitCenter || motion.upgrade;
     float dx=turning.advance(head.yaw,game&&!stickBusy?right.sx:0,settings.smooth,dt,settings.snap);
     float dy=lastPitch-head.pitch;
     lastPitch=head.pitch;
@@ -384,11 +430,21 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         for(int i=0;i<2;++i) if(motion.pulseMask&(1<<i)) actions.haptic(i,.28f,.038f);
     }
     Vec ray{0,0,-1};
-    const auto& aim=right.aim;
-    if(aim.ok) ray=pointerRay(mainScreen.anchor.ok?mainScreen.anchor:f.head,aim,!game,head.roll);
+    if(!game && nativeMenu){
+        if(button(left.trigger,leftTrigger) && !leftTrigger && left.aim.ok)menuHand=0;
+        if(button(right.trigger,rightTrigger) && !rightTrigger && right.aim.ok)menuHand=1;
+        if(!f.hand[menuHand].aim.ok && f.hand[1-menuHand].aim.ok)menuHand=1-menuHand;
+    }else if(!game)menuHand=1;
+    const auto& aim=f.hand[game?1:menuHand].aim;
+    if(aim.ok) ray=pointerRay(mainScreen.anchor.ok?mainScreen.anchor:f.head,aim,!game,head.roll,mainScreen.distance());
     bool independent=live && !driving() && !terminal && settings.point && state.slot!=0 && motion.hands[main].valid;
     if(independent) ray=motion.hands[main].dir;
-    bool pointer=!state.wheel && ((!game&&aim.ok)||(independent && state.slot!=3)) && project(ray,aspect,settings.vfov,!game,out.cursorX,out.cursorY);
+    bool pointer=!game && aim.ok && project(ray,aspect,settings.vfov,true,out.cursorX,out.cursorY,false,out.cinema);
+    if(independent && !state.wheel && state.drawGun && (state.slot==1 || state.slot==2)){
+        state.laserOffset=state.hl2Weapon ? Hl2Models::laserOffset(state.hl2Weapon) :
+            (state.slot==1 ? Vec{0,.185f,-.59f} : Vec{0,.18f,-.60f});
+        if(now-lastAck<300 && feedback.laserCm>0)state.laserLength=feedback.laserCm*.01f;
+    }
     bool custom=motion.hl2 || state.hl2Weapon;
     motion.hl2Buttons=0;
     if(live && custom && !terminal && !stickBusy && !motion.triggerBlock && motion.hands[main].valid &&
@@ -403,26 +459,26 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         remainderX-=x;remainderY-=y;
     }
     if(GetForegroundWindow()!=hwnd) {suspend();return;}
-    bool old=rightTrigger;
+    bool old=menuHand?rightTrigger:leftTrigger;
     rightTrigger=button(right.trigger,rightTrigger);
     leftTrigger=button(left.trigger,leftTrigger);
-    if(!game && !old && rightTrigger) actions.haptic(1,.22f,.020f);
+    const bool click=menuHand?rightTrigger:leftTrigger;
+    if(!game && !old && click) actions.haptic(menuHand,.22f,.020f);
     if(!game && mainMenu() && modsEnabled){
         menu.navigate(left.sy>.6f,left.sy<-.6f,right.b1,right.b2||left.menu,left.b1);
-        bool over=menu.point(pointer?out.cursorX:-1,pointer?out.cursorY:-1,pointer && rightTrigger);
+        bool over=menu.point(pointer?out.cursorX:-1,pointer?out.cursorY:-1,pointer && click);
         if(over || menu.open() || left.b1){
-            if(rightTrigger)keyLatch=true;
+            if(click)keyLatch=true;
             for(unsigned k=0;k<256;k++)if(keys[k] && k!=VK_F8)setKey(k,false);
             return;
         }
     }
-    if(!rightTrigger)keyLatch=false;
+    if(!click)keyLatch=false;
     setKey(VK_ESCAPE,!input.blockBack && (left.menu||right.menu||(!game && right.b2)));
     if(!game) {
         if(pointer) pointAt(hwnd,out.cursorX,out.cursorY);
-        setKey(VK_LBUTTON,pointer && rightTrigger && !keyLatch);
-        // A trigger pointed past the world-space panel must not press Enter.
-        setKey(VK_RETURN,right.b1||(!mainScreen.anchor.ok && !pointer && right.aim.ok && rightTrigger));
+        setKey(VK_LBUTTON,!out.cinema && pointer && click && !keyLatch);
+        setKey(VK_RETURN,right.b1||(out.cinema && rightTrigger));
         setKey(VK_UP,left.sy>.6f);setKey(VK_DOWN,left.sy<-.6f);
         setKey(VK_RIGHT,left.sx>.6f);setKey(VK_LEFT,left.sx<-.6f);
         return;
@@ -433,7 +489,7 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         float c=std::cos(a), s=std::sin(a);
         x=left.sx*c+left.sy*s; y=left.sy*c-left.sx*s;
     }
-    if(input.blockMove || (stickBusy && state.mainHand==0)) x=y=0;
+    if(input.blockMove || motion.upgrade || (stickBusy && state.mainHand==0)) x=y=0;
     setKey('W',y>.32f); setKey('S',y<-.32f);
     setKey('A',x<-.32f); setKey('D',x>.32f);
     setKey(VK_SHIFT,!terminal && (y>.9f || (!live && left.squeeze>.6f)));

@@ -14,6 +14,7 @@ struct EyeView {
     float hands[2][4]{}; // view-space tangent XY, angular radius, pressure
     tracking::MenuEye panel{};
     bool spawn=false;
+    bool cinema=false;
 };
 
 // Use from the D3D11 presentation thread. Capture once before drawing both eyes.
@@ -26,6 +27,7 @@ public:
     bool init(ID3D11Device*);
     bool capture(ID3D11Texture2D* color, ID3D11ShaderResourceView* depth);
     bool draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye);
+    ID3D11Texture2D* spawnSurface();
     bool hasDepth() const;
     void shutdown();
 

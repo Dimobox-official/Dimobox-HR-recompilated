@@ -410,9 +410,26 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
     if(!state_||!dest||eye<0||eye>1||!good(f.eye[eye])) return false;
     auto& s=*state_;
     s.parts.clear();
+    const V menuHalf=(info.menuBeamEnd-info.menuBeamStart)*.5f;
+    if(dot(menuHalf,menuHalf)>.0001f && dot(menuHalf,menuHalf)<3.f){
+        const V axis=unit(menuHalf);
+        const V crossbar=unit(tracking::cross(axis,std::abs(axis.y)>.9f ? V{1,0,0}:V{0,1,0}));
+        piece(s.parts,info.menuBeamStart+menuHalf,crossbar*.0016f,
+              tracking::cross(crossbar,axis)*.0016f,menuHalf,cyan);
+    }
     bool visible[2]{};
     const bool gun=info.slot==1||info.slot==2;
     const int display=gun && info.mainHand==0?1:0;
+    if(!info.flat && !info.terminal && !info.wheel && gun && info.drawGun &&
+       info.laserLength>.025f && info.laserLength<=35.f && unsigned(info.mainHand)<2){
+        const auto& weapon=f.hand[info.mainHand];
+        if(good(weapon.grip) && good(weapon.aim)){
+            V start=pos(weapon.grip)+tracking::rotate(weapon.aim,info.laserOffset);
+            V half=tracking::rotate(weapon.aim,{0,0,-info.laserLength*.5f});
+            piece(s.parts,start+half,tracking::rotate(weapon.aim,{.0018f,0,0}),
+                  tracking::rotate(weapon.aim,{0,.0018f,0}),half,red);
+        }
+    }
     for(int h=0;h<2;++h) {
         if(!good(f.hand[h].grip)) continue;
         // A stock weapon may already include the gun hand. When the local

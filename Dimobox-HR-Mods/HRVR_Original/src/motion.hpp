@@ -76,10 +76,13 @@ struct Feedback {
     int skillPoints=0,terminal=0,achievementSerial=0,achievementIndex=0,achievementStars=0;
     int mainMenu=0,hl2=0,reserve=0,reload=-1,reloadCount=0,emptyCount=0,warned=0,yaw=0,pitch=0;
     int reduxMap=0,reduxId=0,reduxResult=0,reduxCount=0,vehicle=0;
+    int laserCm=0,reduxReason=0,upgrade=0,upgradeStatus=0,menuPage=0;
     bool read(const char *s) {
         char extra=0;
         int offset=0;
         reduxMap=reduxId=reduxResult=reduxCount=vehicle=0;
+        laserCm=reduxReason=0;
+        upgrade=upgradeStatus=menuPage=0;
         int n=std::sscanf(s,"%u %d %u %u %u %d %d %d %d %d %u %u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %n",
             &seq,&game,&shots,&contact[0],&contact[1],&equipped,&health,&armor,&ammo,
             &heldMask,&lastSelection,&errors,&modeMask,&modeCurrent,&bladeHidden,&bladeVisible,&gunHidden,
@@ -87,10 +90,24 @@ struct Feedback {
             &achievementIndex,&achievementStars,&mainMenu,&hl2,&reserve,&reload,&reloadCount,
             &emptyCount,&warned,&yaw,&pitch,&offset);
         if(n==34 && s[offset]){
-            if(std::sscanf(s+offset,"%d %d %d %d %d %c",&reduxMap,&reduxId,&reduxResult,&reduxCount,&vehicle,&extra)!=5 ||
+            int tail=0;
+            if(std::sscanf(s+offset,"%d %d %d %d %d %n",&reduxMap,&reduxId,&reduxResult,&reduxCount,&vehicle,&tail)!=5 ||
                (reduxMap!=0 && reduxMap!=1 && reduxMap!=2 && reduxMap!=15 && reduxMap!=16) ||
                reduxId<0 || reduxId>999999999 || reduxResult<0 || reduxResult>2 ||
                reduxCount<0 || reduxCount>8100 || vehicle<0 || vehicle>2 || (vehicle && !reduxMap))return false;
+            if(s[offset+tail]){
+                int upgradeTail=0;
+                if(std::sscanf(s+offset+tail,"%d %d %n",&laserCm,&reduxReason,&upgradeTail)!=2 ||
+                   laserCm<0 || laserCm>3500 || reduxReason<0 || reduxReason>6)return false;
+                const char* extension=s+offset+tail+upgradeTail;
+                if(*extension) {
+                    int menuOffset=0;
+                    if(std::sscanf(extension,"%d %d %n",&upgrade,&upgradeStatus,&menuOffset)!=2 ||
+                       upgrade<0 || upgrade>45 || upgradeStatus<0 || upgradeStatus>3 || (!upgrade && upgradeStatus))return false;
+                    if(extension[menuOffset] && (std::sscanf(extension+menuOffset,"%d %c",&menuPage,&extra)!=1 ||
+                       menuPage<0 || menuPage>1))return false;
+                }
+            }
         }
         return n==34 && (mainMenu==0||mainMenu==1) && !(game&&mainMenu) &&
             hl2>=0 && hl2<WeaponCatalog::limit && reserve>=0 && reload>=-1 && reload<=1000 &&
@@ -208,7 +225,9 @@ struct TerminalInput {
 struct Motion {
     GloveInfo info{};
     int hl2=0,hl2Buttons=0,reduxId=0,reduxAction=0;
-    int eyeCm=185,reticle=50;
+    int eyeCm=185;
+    bool spawnPanel=false;
+    int upgrade=0;
     bool flat=false;
     TerminalInput terminal;
     int lastNotice=0;
@@ -251,6 +270,7 @@ struct Motion {
         info.staminaFraction=msg.staminaFraction*.001f;
         info.skillPoints=msg.skillPoints;
         info.terminal=msg.terminal;
+        info.upgradeStatus=msg.upgrade==upgrade?msg.upgradeStatus:0;
         if(!msg.achievementIndex) {
             info.achievementIndex=0;
             lastNotice=msg.achievementSerial;
@@ -504,8 +524,23 @@ struct Motion {
         int k=std::snprintf(dst+n,cap-n," %.5f %.5f %.5f %u %d %d %d %u %u %d %d %d %d %d %d %d %d %d",lean.x,-lean.z,lean.y,
                             wheel.modeId,wheel.modeChoice,wheel.modeSlot,int(overlay),punches[0].id,punches[1].id,int(gunOverlay),
                             enabled ? terminal.button : 0,enabled ? hl2 : 0,enabled ? hl2Buttons : 0,int(flat),reduxId,reduxAction,
-                            flat?169:eyeCm,flat?100:reticle);
-        return k>0 && size_t(n+k)<cap ? n+k : -1;
+                            flat?169:eyeCm,flat?100:0);
+        if(k<=0 || size_t(n+k)>=cap)return -1;
+        n+=k;
+        Vec offset=info.laserOffset;
+        if(enabled && !flat && upgrade>0 && upgrade<=45){
+            k=std::snprintf(dst+n,cap-n," 2 %d",upgrade);
+            if(k<=0 || size_t(n+k)>=cap)return -1;
+            n+=k;
+        }else if(enabled && !flat && spawnPanel){
+            if(size_t(n)+2>=cap)return -1;
+            dst[n++]=' ';dst[n++]='1';dst[n]=0;
+        }else if(enabled && !flat && offset.z<-.01f){
+            k=std::snprintf(dst+n,cap-n," %.5f %.5f %.5f",offset.x,-offset.z,offset.y);
+            if(k<=0 || size_t(n+k)>=cap)return -1;
+            n+=k;
+        }
+        return n;
     }
 };
 } // namespace motion

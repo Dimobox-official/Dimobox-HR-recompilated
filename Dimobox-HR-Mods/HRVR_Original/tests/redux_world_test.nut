@@ -102,6 +102,7 @@
  run(8);run(12);assert(!box.held && body.v.Y>20);
  run(9);assert(box.objects.len()==4 && w.objs[201].dead);
  run(9,2);
+ assert(box.reason==4);
  ::QPhysic.oid=-1;
  run(13);assert(box.objects.len()==3 && w.objs[205].dead);
  w.objs[202].mark=-1; // reused ID
@@ -131,6 +132,7 @@
  run(368,2);assert(box.error=="missing mesh dlc_trooper_melee");
  run(402,2);assert(box.error=="unverified arena AI construction_ranged");
  run(763,2);assert(box.error=="unverified arena AI gorilla_grenadier_jet_1");
+ assert(box.reason==2);
  assert(::q_Templates.id==206 && box.objects.len()==1);
  assert(bridge.reduxSpawnError({Type=2,Mesh="mesh",MeshPhysic=true},"test")=="missing collision mesh");
  assert(bridge.reduxSpawnError({Type=2,Mesh="mesh",Physic="physic",Skeleton="absent"},"test")=="missing Skeleton");

@@ -425,6 +425,13 @@ float Hl2Models::muzzle(int id) {
     auto& p=profile[id];
     return p.scale*(melee(id)?p.tip.z-p.grip.z:p.grip.y-p.tip.y);
 }
+tracking::Vec Hl2Models::laserOffset(int id) {
+    if(id<1 || id>count || melee(id))return {};
+    const auto& p=profile[id];
+    const auto tip=p.tip-p.grip;
+    if(tip.y>=-.01f)return {}; // throwable or hand-held charge
+    return {-tip.x*p.scale,tip.z*p.scale,tip.y*p.scale};
+}
 
 void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& info,bool srgb) {
     const int id=info.hl2Weapon;

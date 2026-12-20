@@ -1,5 +1,6 @@
 #pragma once
 #include "gloves.hpp"
+#include "tracking.hpp"
 
 // Draw in the existing hand pass with its VS b0 camera and depth buffer.
 // Flat mode draws the complete local viewmodel. XR keeps only the weapon.
@@ -10,6 +11,7 @@ public:
     bool init(ID3D11Device*,const char* archives);
     bool has(int id) const;
     static float muzzle(int id);
+    static tracking::Vec laserOffset(int id);
     void draw(ID3D11DeviceContext*,const VrFrame&,const GloveInfo&,bool srgb);
 private:
     struct State;

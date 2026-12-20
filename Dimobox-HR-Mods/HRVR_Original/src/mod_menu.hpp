@@ -31,7 +31,7 @@ struct ModOptions {
     bool assetsHL2=true, assetsMaps=true;
     std::vector<std::pair<std::wstring,bool>> scripts;
     bool reduxActive=false,reduxMaps=false;
-    int spawn=0,reduxResult=0; // Controls consumes spawn. UI consumes result 1/2.
+    int spawn=0,reduxResult=0,reduxReason=0;
     // Category, display name. IDs are 100 + index in this unfiltered list.
     std::vector<std::pair<std::string,std::string>> catalog;
 };
@@ -50,7 +50,7 @@ public:
     bool point(float u,float v,bool held);
     void navigate(bool up,bool down,bool select,bool back,bool shortcut,float pageStick=0);
     bool draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target,
-              bool mainMenu,bool vr,ModOptions& options);
+              bool mainMenu,bool vr,ModOptions& options,ID3D11Texture2D* spawnSurface=nullptr);
 private:
     struct State;
     std::unique_ptr<State> state_;
