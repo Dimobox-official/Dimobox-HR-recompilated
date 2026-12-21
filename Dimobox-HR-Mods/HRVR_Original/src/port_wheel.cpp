@@ -317,7 +317,8 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
     const bool notice=!arsenal && info.achievementIndex && info.achievementAge>=0 && info.achievementAge<3.f;
     const bool wheel=info.wheel && !info.terminal && !arsenal && !custom &&
                      info.slot>=1 && info.slot<=2 && hand.grip.ok;
-    if(!wheel && !info.terminal && !notice && !custom && !arsenal) return;
+    const bool progressHud=!info.flat && info.totalXp>=0 && !arsenal && !wheel && !info.terminal && !info.blinkState;
+    if(!progressHud && !wheel && !info.terminal && !notice && !custom && !arsenal) return;
     int modes[5],count=0;
     for(int k=0;k<5;++k) if(info.modeMask&(1<<k)) modes[count++]=k+1;
     // vrplay.inc: centre 10 cm along the aim ray, 2 cm ahead of the head
@@ -327,7 +328,7 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
     auto forward=tracking::rotate(f.head,{0,0,-1});
     VrPose center=aim;
     center.p[0]+=.10f*pointing.x+.02f*forward.x;
-    center.p[1]+=.10f*pointing.y+.02f*forward.y+.08f;
+    center.p[1]+=.10f*pointing.y+.02f*forward.y+.098f;
     center.p[2]+=.10f*pointing.z+.02f*forward.z;
     auto& a=f.fov[eye];
     float l=std::tan(a[0]),r=std::tan(a[1]),u=std::tan(a[2]),d=std::tan(a[3]);
@@ -378,21 +379,48 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
         }
     };
     if(wheel && count && place(center)) {
-        dot(0,0,.11f,{.02f,.06f,.08f,.85f});
         const bool nrg=info.slot==2;
+        const Color ink{.003f,.012f,.02f,.96f},accent=nrg?Color{.04f,.86f,1,1}:Color{1,.40f,.065f,1};
+        const Color white{.91f,.98f,1,1};
+        auto band=[&](float theta,float span,float r0,float r1,Color tint,int steps){
+            float da=span/steps;
+            for(int j=0;j<steps && n+6<=capacity;j++){
+                float a=theta-.5f*span+da*j;
+                for(int k:{0,1,2,1,3,2}){
+                    float t=a+((k&1)?da:0),radius=(k&2)?r0:r1;
+                    out[n++]={x0+sx*radius*std::sin(t),y0+sy*radius*std::cos(t),-1,0,tint.r,tint.g,tint.b,tint.a};
+                }
+            }
+        };
+        constexpr float tau=6.28318530718f;
+        const float span=tau/count;
+        dot(0,0,.149f,{accent.r,accent.g,accent.b,.28f});
+        band(0,tau,0,.044f,ink,56);
+        band(0,tau,.042f,.043f,accent,56);
+        label(nrg?L"NRG":L"CLN",0,.001f,accent,.022f,.064f);
+        auto rounds=info.ammo<0?std::wstring(L"—"):std::to_wstring(info.ammo);
+        label(rounds.c_str(),0,-.017f,white,.014f,.056f);
+        for(int tick=0;tick<60;tick++)band(tick*tau/60,.010f,.124f,tick%5?.126f:.129f,
+            {accent.r,accent.g,accent.b,tick%5?.48f:.91f},1);
         for(int i=0;i<count;++i) {
             int id=modes[i];
             float theta=6.28318530718f*i/count;
-            float x=.07f*std::sin(theta),y=.07f*std::cos(theta);
+            float x=.078f*std::sin(theta),y=.078f*std::cos(theta);
             bool sel=info.modeSelected==id,cur=info.modeCurrent==id;
-            dot(x,y,sel?.028f:.02f,{nrg?.3f:1.f,nrg?.9f:.45f,nrg?1.f:.15f,sel?.95f:cur?.6f:.35f});
-            label(labels[info.english][nrg][id-1],x,y-.008f,{1,1,1,sel?1.f:.65f});
+            float radius=sel?.121f:.116f;
+            int steps=std::max(14,86/count);
+            band(theta,span-.04f,.046f,radius,sel?accent:ink,steps);
+            band(theta,span-.04f,radius-.002f,radius,sel?white:accent,steps);
+            if(cur)band(theta,std::min(.41f,span*.7f),.048f,.054f,white,8);
+            wchar_t idx[]={L'0',wchar_t(L'0'+id),0};
+            label(idx,x,y+.002f,sel?ink:accent,.010f);
+            label(labels[info.english][nrg][id-1],x,y-.0115f,sel?ink:white,.013f,.058f);
         }
     }
     // Both eyes converge on the same virtual surface, 1.6 m in front.
     VrPose panel=f.head;
     panel.p[0]+=forward.x*1.6f;panel.p[1]+=forward.y*1.6f;panel.p[2]+=forward.z*1.6f;
-    if((notice || info.terminal || arsenal || custom) && place(panel)) {
+    if((progressHud || notice || info.terminal || arsenal || custom) && place(panel)) {
         const bool en=info.english;
         auto rect=[&](float x,float y,float w,float h,Color col) {
             quad(x,y,x+w,y-h,col,-1,0,-1,0);
@@ -406,7 +434,9 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
                 for(auto p:{a,b,c,b,d,c})
                     out[n++]={x0+sx*p.x,y0+sy*p.y,-1,0,col.r,col.g,col.b,col.a};
             };
-            const int count=info.catalog?info.catalog->count():slotCount;
+            int page=info.catalog?std::clamp(info.arsenalPage,0,3):0;
+            int first=iw5::start(page);
+            const int count=page?iw5::amount(page):info.catalog?info.catalog->count():slotCount;
             const float tau=6.28318530718f,step=tau/count;
             auto radial=[](float angle,float radius)->Point {
                 return {radius*std::sin(angle),radius*std::cos(angle)};
@@ -421,13 +451,13 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
                     a=c;b=d;
                 }
             };
-            const int focus=std::clamp(info.highlighted,0,count-1);
+            const int focus=std::clamp(info.highlighted,first,first+count-1);
             dot(0,0,.65f,{.02f,.21f,.31f,.42f});
             arc(0,tau,0,.305f,dark,84);
-            for(int i=0;i<count;++i) {
+            for(int i=first;i<first+count;++i) {
                 const auto* extra=info.catalog?info.catalog->get(i):nullptr;
                 const bool sel=i==focus,held=i==(info.selectedId?info.selectedId:info.hl2Weapon);
-                const float angle=step*i;
+                const float angle=step*(i-first);
                 const Color dim{.12f,.48f,.61f,.9f},ink{.04f,.07f,.08f,1};
                 arc(angle,step-.012f,.326f,.566f,sel?gold:held?Color{.02f,.20f,.28f,.97f}:dark);
                 arc(angle,step-.012f,.566f,sel?.582f:.573f,sel?gold:held?ice:dim);
@@ -443,14 +473,44 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
                 });
                 label(extra?extra->tag.c_str():arsenalItems[i].tag[en],pos.x,pos.y-.015f,sel?ink:white,.045f,2.25f/count);
             }
-            label(en?L"ARSENAL":L"АРСЕНАЛ",0,.190f,ice,.041f);
+            std::wstring heading=page?L"MW3   "+std::to_wstring(page)+L"/3":(en?L"ARSENAL":L"АРСЕНАЛ");
+            label(heading.c_str(),0,.190f,ice,.041f);
             rect(-.063f,.128f,.126f,.004f,ice);
             const auto* selected=info.catalog?info.catalog->get(focus):nullptr;
             label(selected?selected->title.c_str():arsenalItems[focus].title[en],0,.083f,white,.069f,.524f);
-            label(en?L"Select with right stick":L"Выбери правым стиком",0,-.045f,ice,.037f,.449f);
+            if(page){
+                const wchar_t* names[]={L"IRON",L"DOT",L"HOLO",L"3x",L"IR 4x"};
+                std::wstring line=std::wstring(L"X  ")+names[std::clamp(info.optic,0,4)]+(info.sensor?L"    B  RADAR +":L"    B  RADAR -");
+                label(line.c_str(),0,-.036f,ice,.036f,.49f);
+            }else label(en?L"Select with right stick":L"Выбери правым стиком",0,-.045f,ice,.037f,.449f);
+            if(iw5::ready)label(en?L"L3   Next page":L"L3   Следующая страница",0,-.177f,ice,.030f,.36f);
             const bool thumb=!f.hand[0].b2 && f.hand[1].click;
             label(thumb?(en?L"Release R3 to equip":L"Отпусти R3, чтобы взять"):
                         (en?L"Release Y to equip":L"Отпусти Y, чтобы взять"),0,-.119f,gold,.041f,.437f);
+        }
+        if(progressHud) {
+            // Place below the achievement banner. Preserve binocular depth.
+            const float top=.337f;
+            float fraction=std::clamp(info.xpFraction,0.f,1.f);
+            std::wstring points=std::to_wstring(info.totalXp)+L" XP";
+            std::wstring pct=std::to_wstring(int(fraction*100+.5f))+L"%";
+            rect(-.266f,top,.532f,.071f,{.003f,.019f,.027f,.73f});
+            rect(-.266f,top,.004f,.071f,ice);
+            if(info.kills>=0){
+                std::wstring score=(en?L"KILLS  ":L"УБИТО  ")+std::to_wstring(info.kills);
+                label(score.c_str(),-.157f,top-.012f,white,.032f,.163f);
+            }
+            label(points.c_str(),info.kills>=0?.042f:-.068f,top-.012f,ice,.032f,.192f);
+            label(pct.c_str(),.208f,top-.012f,white,.032f,.076f);
+            rect(-.245f,top-.055f,.49f,.006f,{.13f,.24f,.27f,.85f});
+            if(fraction>0)rect(-.245f,top-.055f,.49f*fraction,.006f,ice);
+            if(info.xpGain>0 && info.xpAge<1.9f){
+                float alpha=std::min(1.f,(1.9f-info.xpAge)/.4f);
+                std::wstring gain=L"+"+std::to_wstring(info.xpGain)+L" XP";
+                float y=.214f+.018f*std::min(1.f,info.xpAge*5);
+                rect(-.102f,y+.009f,.204f,.063f,{.005f,.016f,.020f,.83f*alpha});
+                label(gain.c_str(),0,y,{1,.69f,.17f,alpha},.044f,.19f);
+            }
         }
         if(notice) {
             float fade=std::clamp(std::min(info.achievementAge/.12f,(3.f-info.achievementAge)/.35f),0.f,1.f);
@@ -509,6 +569,35 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
             rect(.297f,-.43f,.003f,.052f,{.18f,.46f,.55f,.9f});
             label(points.c_str(),.40f,-.435f,{.10f,.88f,1,1},.037f,.175f);
         }
+        if(custom && !arsenal && iw5::valid(info.selectedId)){
+            if(info.sensor){
+                const float cx=-.536f,cy=-.328f,range=.121f;
+                const Color glow{.26f,1,.62f,.93f};
+                rect(cx-.147f,cy+.154f,.294f,.304f,{.002f,.033f,.027f,.91f});
+                rect(cx-.147f,cy+.154f,.294f,.003f,glow);
+                float sweep=(info.hudTimeMs%1850)*(.001f/1.85f);
+                for(float h:{.5f,1.f})for(int j=0;j<56;j++){
+                    float a=6.283185f*j/56.f;
+                    dot(cx+std::sin(a)*range*h,cy+std::cos(a)*range*h,.0019f,{.1f,.64f,.38f,.76f});
+                    if(h==1)dot(cx+std::sin(a)*range*sweep,cy+std::cos(a)*range*sweep,.0025f,{.26f,1,.62f,1-sweep});
+                }
+                rect(cx-.12f,cy+.001f,.24f,.002f,{.11f,.58f,.39f,.66f});
+                rect(cx-.001f,cy+.12f,.002f,.24f,{.11f,.58f,.39f,.66f});
+                dot(cx,cy,.006f,white);
+                for(int j=0;j<info.radarCount;j++){
+                    int k=info.radar[j];if(k<0 || k>=40401)continue;
+                    float x=(k/201-100)*.01f,y=(k%201-100)*.01f;
+                    float age=std::fmod(sweep+1.01f-std::min(1.f,std::hypot(x,y)),1.f);
+                    dot(cx+x*range,cy+y*range,.012f,{.92f,1,.26f,1-.75f*age});
+                }
+                label(en?L"SENSOR   45 m":L"ДАТЧИК   45 м",cx,cy+.149f,glow,.021f,.23f);
+            }
+            if(info.flat){
+                const wchar_t* titles[]={L"IRON",L"DOT",L"HOLO",L"3x",L"IR 4x"};
+                std::wstring desc=std::wstring(L"F6  ")+titles[std::clamp(info.optic,0,4)]+(info.sensor?L"   F7 RADAR +":L"   F7 RADAR -");
+                label(desc.c_str(),.67f,-.41f,ice,.027f,.38f);
+            }
+        }
         if(custom && !arsenal) {
             auto item=arsenalItems[info.hl2Weapon];
             if(const auto* extra=info.catalog?info.catalog->get(info.selectedId):nullptr){
@@ -525,7 +614,30 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
             }
             const bool reload=info.reloadProgress>=0 && item.capacity;
             const bool empty=info.ammo==0 && item.capacity;
-            const Color accent=reload||empty?gold:ice;
+            const int gun=info.hl2Weapon;
+            const bool manual=info.manualLoad && !info.flat;
+            const wchar_t* prompt=nullptr;
+            if(manual){
+                if(info.selectedId==56 && (empty || info.loadPhase || info.spare)){
+                    if(empty && !info.reserve)prompt=en?L"NO AMMO":L"НЕТ ПАТРОНОВ";
+                    else if(!info.loadPhase)prompt=en?L"B  OPEN M203":L"B  ОТКРОЙ M203";
+                    else if(info.loadPhase==2)prompt=en?L"GRIP + PULL BACK":L"ХВАТ + НА СЕБЯ";
+                    else if(info.spare)prompt=en?L"INSERT ROUND":L"ВСТАВЬ ВЫСТРЕЛ";
+                    else prompt=en?L"GRIP BEHIND SHOULDER":L"ЗАХВАТ ЗА ПЛЕЧОМ";
+                }else if(info.spare && (gun>=5 || info.loadPhase==1))
+                    prompt=en?L"INSERT":L"ВСТАВЬ";
+                else if(info.loadPhase==2 && info.ammo>0){
+                    if(gun==2)prompt=en?L"CLOSE CYLINDER":L"ЗАКРОЙ БАРАБАН";
+                    else if(gun==5)prompt=en?L"PUMP BACK + FORWARD":L"ЦЕВЬЁ НАЗАД И ВПЕРЁД";
+                    else prompt=en?L"PULL SLIDE":L"ОТТЯНИ ЗАТВОР";
+                }else if(empty || info.spare || info.loadPhase==1) {
+                    if(!info.reserve && !info.ammo)prompt=en?L"NO AMMO":L"НЕТ ПАТРОНОВ";
+                    else if(gun<=4 && !info.loadPhase)prompt=gun==2?
+                        (en?L"B  OPEN CYLINDER":L"B  ОТКРОЙ БАРАБАН"):(en?L"B  EJECT":L"B  СНИМИ МАГАЗИН");
+                    else prompt=en?L"GRIP BEHIND SHOULDER":L"ЗАХВАТ ЗА ПЛЕЧОМ";
+                }
+            }
+            const Color accent=reload||empty||prompt?gold:ice;
             const float height=item.capacity?94:42;
             rect(-242,height,242,height,dark);
             rect(-242,height,4,height,accent);
@@ -539,13 +651,14 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
                 label(reserve,-90,52,ice,32,87);
                 rect(-43,50,28,28,accent);
                 rect(-41,48,24,24,dark);
-                label(info.flat?L"R":L"X",-29,48,reload?gold:white,23);
+                label(info.flat?L"R":manual && (gun>=5 || info.loadPhase==1 || (info.loadPhase==2 && gun!=2))?
+                      L"G":manual?L"B":L"X",-29,48,reload?gold:white,23);
                 rect(-224,10,208,5,{.12f,.29f,.33f,1});
                 float progress=reload?info.reloadProgress:float(info.ammo)/item.capacity;
                 rect(-224,10,208*std::clamp(progress,0.f,1.f),5,accent);
-                if(reload) {
+                if(reload || prompt) {
                     rect(-242,height+31,242,31,gold);
-                    label(en?L"RELOADING":L"ПЕРЕЗАРЯДКА",-121,height+26,dark,21,220);
+                    label(prompt?prompt:(en?L"RELOADING":L"ПЕРЕЗАРЯДКА"),-121,height+26,dark,21,220);
                 }
             }
         }

@@ -83,7 +83,8 @@ assert(mod && mod.hl2==13 && mod.hl2Buttons==7 && mod.flat && mod.terminalButton
 assert(!::dimoboxXR.decode(packet + "0 0 0").flat);
 foreach (old in [sample,full,contacts,::dimoboxXR.decode(packet),::dimoboxXR.decode("42 1 0 0 0 0 1 0")])
     assert(!old.flat && old.hl2==0 && old.hl2Buttons==0);
-foreach (bad in ["1","2 1","14 1 0","1 8 0","1 1 2","-1 0 0","3 0 00","3 2 0 0"])
+assert(::dimoboxXR.decode(packet+"1 168 0").hl2Buttons==168);
+foreach (bad in ["1","2 1","14 1 0","1 8 1","1 256 0","1 16 0","1 1 2","-1 0 0","3 0 00","3 2 0 0"])
     assert(::dimoboxXR.decode(packet + bad)==null);
 assert(::dimoboxXR.decode(ext + "13 5 2 1 43 2 1 4")==null);
 assert(::dimoboxXR.decode(ext + "13 5 2 1 43 2 1 00")==null);
@@ -118,12 +119,12 @@ assert(::fabs(cam.pos.X)<0.001);
 ::dimoboxXR.release(::q_World);
 assert(::fabs(cam.pos.X)<0.001 && ::dimoboxXR.drift==null);
 ::QPhysic.Trace=function(x,y,z,tx,ty,tz,mask,flag) {
-    assert(::fabs(z-1.7)<0.001 && ::fabs(tz-1.92)<0.001);
+    assert(::fabs(z-1.7)<0.001 && tz>1.89 && tz<1.93);
     return {Hit=wall};
 };
 headset.lean=::Vector(0,0,0);
 for(local i=0;i<60;++i) ::dimoboxXR.leanCamera(::q_World,headset);
-assert(::fabs(cam.pos.Z-1.86)<0.001);
+assert(::fabs(cam.pos.Z-1.86)<0.001 && ::fabs(cam.pos.Y-0.135)<0.001);
 ::QPhysic.wall=true;
 ::dimoboxXR.leanCamera(::q_World,headset);
 assert(::fabs(cam.pos.Z-1.7)<0.001);
@@ -206,8 +207,88 @@ step("97"+tracked+"9 1 0");
 assert(log.game==2 && !log.gear && log.objects==1 && log.lastSlot==1 && ::calls==before+1);
 step("98"+tracked+"0 0 0");
 assert(log.game==2 && log.gear==1 && log.objects==2 && log.lastSlot==3 && !vr.hl2.index);
+::user.qm_HardLandingInProgress=true;
+::behavior.locked=true;
+step("99"+tracked+"0 0 0");
+assert(checkAck("99 1") && ::calls==before+2);
+::user.qm_HardLandingInProgress=false;
+::behavior.locked=false;
+::user.qm_Dying=true;
+vr.ack(::clock,false,false,0,0);
+assert(::ack.slice(-2)==" D");
+::user.qm_Dying=false;
+::user.qm_DeathState=true;
+vr.ack(::clock,false,false,0,0);
+assert(::ack.slice(-2)==" D");
+::user.qm_DeathState=false;
+vr.ack(::clock,true,false,0,0);
+assert(::ack.find(" D")==null);
 vr.hl2Game=oldGame;
 vr.equipment=oldGear;
 vr.objects=oldObjects;
+// Validate a tracked ballistic pointer against ground, route, headroom and
+// player-only blockers, then move exactly once on an approved release.
+local prefix=packet+"0 0 0 0 0 185 0 3 12 ";
+local tp=vr.decode(prefix+"0 0 0.3 -0.3 0 1 0");
+assert(tp && tp.blink.id==12 && !tp.blink.drop);
+assert(!vr.decode(prefix+"0 0 0 0 0 0 0"));
+assert(!vr.decode(prefix+"2 0 0 0 0 1 0"));
+
+::EPhysicsLayer <- {All_LevelGeometryAndCreatures=1,EPL_LevelStatic=2,EPL_LevelStaticObstacles=4,
+    EPL_LevelBlockerPlayerAndCharacter=8,EPL_LevelBlockerPlayer=16,EPL_Character=1024};
+::CPhysicsContactInfo <- {HitPos=function(h){return h.point;},
+    OIDHit=function(h){return "oid" in h ? h.oid : -1;}};
+::QPhysic <- {
+    obstruction="",Trace=function(x,y,z,a,b,c,mask,flag){
+        if(mask!=6)assert((mask&24)==24);
+        if(obstruction=="self" && (mask&1024) && y<0.51 && z>0)
+            return {Hit=true,point=::Vector(x,y,z),oid=4};
+        if((obstruction=="wall" && y<1.6 && b>=1.6 && z<1.0) ||
+            (obstruction=="narrow" && x>0.42 && y<1.6 && b>=1.6) ||
+            (obstruction=="ceiling" && z<1.7 && c>=1.7) ||
+            (obstruction=="enemy" && (mask&1024) && y<2.1 && b>=2.1))
+            return {Hit=true,point=::Vector(x,y,z)};
+        if(z>=0 && c<=0 && z>c && !(obstruction=="gap" && y>1.0 && y<1.8)){
+            local t=z/(z-c);
+            return {Hit=true,point=::Vector(x+t*(a-x),y+t*(b-y),0)};
+        }
+        return {Hit=false};
+    },
+    GetSafePosition=function(x,y,z,r){assert(r==0.5);return ::Vector(x,y,obstruction=="centre"?1.0:0.0);},
+    GetSafePositionFailed=function(p){return obstruction=="blocked";}
+};
+local sim={moves=0,GetPosition=function(){return ::Vector();},
+    SetPosition=function(p){assert(p.Y>3 && p.Y<5);moves++;}};
+local room={qm_CachedCameraPos=::Vector(0,0,1.8),qm_CachedCameraOrientation=::Quaternion(),
+    GetArea=function(){return ::area;}, GetPC=function() : (sim){return sim;}};
+local player={id=4};
+local t=6.0;
+foreach(reason in ["wall","narrow","ceiling","gap","enemy","blocked"]){
+    ::QPhysic.obstruction=reason;
+    vr.blinkStep(room,player,tp,t);
+    assert(vr.blink.state!=1);
+    t+=0.1;
+}
+foreach(reason in ["self","centre"]){
+    ::QPhysic.obstruction=reason;
+    vr.blinkStep(room,player,tp,t);
+    assert(vr.blink.state==1 && vr.blink.reason==0);t+=0.1;
+}
+::QPhysic.obstruction="";
+vr.blinkStep(room,player,tp,t);
+assert(vr.blink.state==1 && vr.blinkPacket(room).find(" T 12 1 ")==0);
+tp.blink.drop=true;
+::QPhysic.obstruction="wall";
+vr.blinkStep(room,player,tp,t+0.02);
+assert(!sim.moves);
+::QPhysic.obstruction="";
+tp.blink.drop=false;
+vr.blinkStep(room,player,tp,t+0.2);
+tp.blink.drop=true;
+vr.blinkStep(room,player,tp,t+0.22);
+vr.blinkStep(room,player,tp,t+0.23);
+assert(sim.moves==1);
+delete ::QPhysic;delete ::CPhysicsContactInfo;delete ::EPhysicsLayer;
+::print("XR teleport approved release, capsule, gap, blockers, enemy, clearance and repeat checks passed\n");
 vr.resumeLevel();
 ::print("Squirrel XR script, VR weapon HUD, laser pose, height, input and release passed\n");

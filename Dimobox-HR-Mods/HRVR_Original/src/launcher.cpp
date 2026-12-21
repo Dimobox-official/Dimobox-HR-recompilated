@@ -41,7 +41,9 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int) {
     bool hands=!wcscmp(args,L"--hands");
     bool preview=hands || !wcscmp(args,L"--preview");
     bool mod=mods::enabled(), flat=mod && !wcscmp(args,L"--pc");
-    if(!preview && !flat) {
+    // Do not open and immediately tear down a competing XR client just
+    // before Redux starts. The add-on owns connection and recovery.
+    if(!preview && !flat && (!mod || !wcscmp(args,L"--check"))) {
         auto result=probe();
         if(!wcscmp(args,L"--check")) return XR_SUCCEEDED(result)?0:2;
         if(XR_FAILED(result)) {

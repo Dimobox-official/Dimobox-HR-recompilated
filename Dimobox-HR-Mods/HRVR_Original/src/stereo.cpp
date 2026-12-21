@@ -18,15 +18,17 @@ struct Params {
     float pointer[4];
     float hands[2][4];
     float panel[3][4];
+    float sight[3][4];
     float optics[4];   // reserved, reserved, reconstruction, spawn overlay flag
 };
-static_assert(sizeof(Params) == 160, "HLSL constant layout");
+static_assert(sizeof(Params) == 208, "HLSL constant layout");
 
 constexpr char shader[] = R"hlsl(
 cbuffer Projection : register(b0) {
     float4 rays, lens, frame, pointer;
     float4 hands[2];
     float4 panel[3];
+    float4 sight[3];
     float4 optics;
 };
 Texture2D<float4> scene : register(t0);
@@ -169,9 +171,34 @@ float3 drawSpawnPanel(float2 dir,float3 rgb) {
     }
     return rgb;
 }
+// Sample the scene before rendering either hand. Avoid the edges, HUD and
+// muzzle position. A small blend on a persistent 1x1 target smooths changes.
+float4 room(Vertex input) : SV_Target {
+    float3 sum=0;
+    [unroll] for(int y=0;y<5;++y)[unroll] for(int x=0;x<8;++x){
+        float2 uv=float2(.115+x*.11,.18+y*.135);
+        sum+=min(.65,scene.SampleLevel(filtered,uv,0).rgb);
+    }
+    float3 c=sum/40;
+    float l=dot(c,float3(.22,.69,.09));
+    float exposure=clamp(.24+1.79*sqrt(l),.26,1.14);
+    float3 tint=clamp((c+.085)/(l+.085),.65,1.48);
+    return float4(exposure*tint,.113);
+}
 float4 ps(Vertex input) : SV_Target {
+    if(optics.x>0) return float4(scene.SampleLevel(filtered,input.uv,0).rgb,1);
     float2 dir = rays.xz + input.uv * rays.yw;
-    [branch] if(input.radio>0) {
+    // The final lens pass runs after the viewmodel and samples the original
+    // scene only. Keep the rim, stock, hands and bolt intact outside the lens.
+    [branch] if(optics.y>0){
+        float3 v=float3(dir,-1),axis=sight[1].xyz;
+        float denom=dot(v,axis);
+        float dist=dot(sight[0].xyz,axis)/max(.001,denom);
+        float3 rel=v*dist-sight[0].xyz;
+        float aperture=sight[2].w>0?sight[2].w:.0483;
+        if(denom<=0 || dist<=0 || dot(rel,rel)>aperture*aperture)discard;
+    }
+    [branch] if(input.radio>0 && optics.y==0) {
         // Tangent coordinates make the image coincide for asymmetric eye
         // frusta. No source roll, world depth or hand pose affects the inset.
         float2 crop=float2(dir.x,.414-dir.y)/1.30 + float2(-.360,.200);
@@ -182,7 +209,11 @@ float4 ps(Vertex input) : SV_Target {
         }
     }
     float2 ray;
-    if (frame.w > 1) {
+    if(frame.w<0){
+        float3 v=dir.x*panel[0].xyz+dir.y*panel[1].xyz+panel[2].xyz;
+        if(v.z>=-.001)return float4(0,0,0,1);
+        ray=-v.xy/v.z;
+    } else if (frame.w > 1) {
         // The front page is fixed in OpenXR LOCAL space. Intersect the
         // current eye ray with z = -1 in units of the menu distance.
         float3 v = dir.x*panel[0].xyz + dir.y*panel[1].xyz + panel[2].xyz;
@@ -204,7 +235,7 @@ float4 ps(Vertex input) : SV_Target {
     float2 src = uv;
     [branch] if (frame.z != 0) src.x = eyeX(uv);
     float3 rgb = sceneColor(src);
-    if (frame.w == 0) {
+    if (frame.w <= 0) {
         float2 edge = min(min(uv, 1-uv), min(src, 1-src));
         rgb *= smoothstep(0, 0.025, min(edge.x, edge.y));
     }
@@ -215,6 +246,44 @@ float4 ps(Vertex input) : SV_Target {
         float ring = abs(dist - radius);
         rgb *= 0.15 + 0.85 * smoothstep(width, 2.5 * width, ring);
         rgb = lerp(rgb, float3(0.35, 1, 1), 1 - smoothstep(0.5 * width, 1.5 * width, ring));
+    }
+    [branch] if(sight[0].w>0){
+        float3 centre=sight[0].xyz,axis=sight[1].xyz,right=sight[2].xyz;
+        float3 v=float3(dir,-1);
+        float denom=dot(v,axis);
+        float dist=dot(centre,axis)/max(.001,denom);
+        float3 rel=v*dist-centre;
+        float2 at=float2(dot(rel,right),dot(rel,cross(right,axis)));
+        if(denom>0 && dist>0 && sight[0].w==3 && all(abs(at)<float2(.012,.0095))){
+            // Collimated dot at infinity, clipped to the actual reflex window.
+            float d=length(dir+axis.xy/axis.z);
+            rgb=lerp(rgb,float3(1,.018,.006),1-smoothstep(.0011,.0026,d));
+        }
+        float radius=sight[2].w>0?sight[2].w:.0483;
+        [branch] if(denom>0 && dist>0 && sight[0].w==6 && length(at)<radius){
+            float kind=sight[1].w;
+            float zoom=kind==4?4:(kind==1 || kind==2?1:3);
+            float2 c=-axis.xy/axis.z;
+            float2 aim=float2(c.x*lens.z-c.y*lens.w,c.x*lens.w+c.y*lens.z);
+            float2 zoomUV=.5+(aim+(ray-aim)/zoom)*lens.xy;
+            float2 q=at/radius;
+            float edge=1-smoothstep(.90,1,length(q));
+            float2 off=abs(dir-c);
+            float crosshair=(1-smoothstep(.00035,.00125,min(off.x,off.y)))*smoothstep(.002,.003,length(off));
+            float3 glass=scene.SampleLevel(filtered,saturate(zoomUV),0).rgb;
+            if(kind==4){
+                // High-contrast white-hot display from visible luminance.
+                float heat=smoothstep(.04,.77,dot(glass,float3(.21,.72,.07)));
+                glass=lerp(float3(.018,.04,.055),float3(1,.98,.89),heat);
+            }
+            if(kind==1 || kind==2)crosshair=0;
+            if(kind==2){
+                float ring=1-smoothstep(.00045,.0013,abs(length(off)-.012));
+                glass=lerp(glass,float3(1,.075,.016),ring*.9);
+            }
+            float3 reticle=lerp(glass,.008,crosshair);
+            rgb=lerp(reticle,float3(1,.09,.015),1-smoothstep(.00055,.0017,length(off)))*edge;
+        }
     }
     if(optics.w>0)rgb=drawSpawnPanel(dir,rgb);
     return float4(handMarkers(dir,rgb), 1);
@@ -303,7 +372,12 @@ struct Stereo::State {
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> linear, point;
-    Snapshot color, depth;
+    Snapshot color, depth, mirror;
+    ComPtr<ID3D11PixelShader> room;
+    ComPtr<ID3D11ShaderResourceView> light;
+    ComPtr<ID3D11RenderTargetView> lightTarget;
+    ComPtr<ID3D11BlendState> adapt;
+    bool updateLight=false;
     ComPtr<ID3D11Texture2D> spawnTexture;
     ComPtr<ID3D11ShaderResourceView> spawnView;
     bool spawnFailed=false;
@@ -369,6 +443,25 @@ bool Stereo::init(ID3D11Device* device) {
     if (!ok(device->CreateSamplerState(&sampler, &s->linear), "linear sampler")) return false;
     sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
     if (!ok(device->CreateSamplerState(&sampler, &s->point), "point sampler")) return false;
+    ComPtr<ID3DBlob> lightShader;
+    if(!compile("room","ps_4_0",lightShader) ||
+       FAILED(device->CreatePixelShader(lightShader->GetBufferPointer(),lightShader->GetBufferSize(),nullptr,&s->room)))return false;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=desc.Height=desc.ArraySize=desc.MipLevels=desc.SampleDesc.Count=1;
+    desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> light;
+    if(FAILED(device->CreateTexture2D(&desc,nullptr,&light)) ||
+       FAILED(device->CreateShaderResourceView(light.Get(),nullptr,&s->light)) ||
+       FAILED(device->CreateRenderTargetView(light.Get(),nullptr,&s->lightTarget)))return false;
+    const float neutral[]={1,1,1,1};
+    s->immediate->ClearRenderTargetView(s->lightTarget.Get(),neutral);
+    D3D11_BLEND_DESC blend{};
+    auto& t=blend.RenderTarget[0];
+    t.BlendEnable=true;t.SrcBlend=D3D11_BLEND_SRC_ALPHA;t.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
+    t.SrcBlendAlpha=D3D11_BLEND_ZERO;t.DestBlendAlpha=D3D11_BLEND_ONE;
+    t.BlendOp=t.BlendOpAlpha=D3D11_BLEND_OP_ADD;t.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+    if(FAILED(device->CreateBlendState(&blend,&s->adapt)))return false;
     state_ = std::move(s);
     return true;
 }
@@ -394,6 +487,7 @@ bool Stereo::capture(ID3D11Texture2D* color, ID3D11ShaderResourceView* depth) {
         if (s.stereo || s.depthRecovery) s.depthRecovery = 6;
         s.stereo = false;
     }
+    s.updateLight=true;
     s.captured = true;
     return true;
 }
@@ -416,6 +510,33 @@ ID3D11Texture2D* Stereo::spawnSurface() {
     return s.spawnTexture.Get();
 }
 
+bool Stereo::mirrorEye(ID3D11Texture2D* eye,DXGI_FORMAT fmt,int side) {
+    if(!monitor_ || !state_ || !eye || !state_->captured) return false;
+    D3D11_TEXTURE2D_DESC src{},out{};
+    eye->GetDesc(&src);monitor_->GetDesc(&out);
+    auto& s=*state_;
+    const auto dstView=colorView(out.Format);
+    if(dstView==DXGI_FORMAT_UNKNOWN || src.SampleDesc.Count!=1 || src.ArraySize!=1 ||
+       colorView(fmt)==DXGI_FORMAT_UNKNOWN)return false;
+    // Redux's UNORM swapchain expects display-encoded RGB. Sample the stored
+    // eye bytes without sRGB decoding unless the destination encodes on write.
+    const bool linear=out.Format==dstView;
+    auto readFormat=colorView(fmt);
+    if(!linear)readFormat=readFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ?
+        DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+    if(!s.mirror.prepare(s.device.Get(),src,readFormat,readFormat))return false;
+    // The acquired OpenXR image is never held after release. Only this copy
+    // is sampled, so swapchains without XR_SWAPCHAIN_USAGE_SAMPLED_BIT work.
+    s.immediate->CopySubresourceRegion(s.mirror.texture.Get(),0,0,0,0,eye,0,nullptr);
+    auto target=out.Format;
+    if(target==DXGI_FORMAT_R8G8B8A8_TYPELESS)target=DXGI_FORMAT_R8G8B8A8_UNORM;
+    if(target==DXGI_FORMAT_B8G8R8A8_TYPELESS)target=DXGI_FORMAT_B8G8R8A8_UNORM;
+    if(target==DXGI_FORMAT_B8G8R8X8_TYPELESS)target=DXGI_FORMAT_B8G8R8X8_UNORM;
+    EyeView pass{-.5f,.5f,.5f,-.5f,0,90,0,false};
+    pass.mirror=true;pass.mirrorSide=side;
+    return draw(monitor_,target,pass);
+}
+
 bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye) {
     if (!state_ || !state_->captured || !dest) return false;
     State& s = *state_;
@@ -428,7 +549,7 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
     if (!(r > l && u > d) || !std::isfinite(r-l) || !std::isfinite(u-d)) return false;
     float aspect = float(s.color.width) / s.color.height;
     float halfW, halfH, roll = 0, shift = 0;
-    if (eye.menu) {
+    if (eye.menu && !eye.deathView) {
         halfW = eye.cinema ? tracking::cinemaHalfWidth : tracking::menuHalfWidth(aspect,eye.spawn);
         halfH = halfW / aspect;
     } else {
@@ -445,9 +566,12 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
     bool pointer = eye.cursorX >= 0 && eye.cursorX <= 1 && eye.cursorY >= 0 && eye.cursorY <= 1;
     const bool spawn=eye.spawn && !eye.menu && eye.panel.active && s.spawnView;
     Params params{{l, r-l, u, d-u}, {0.5f/halfW, -0.5f/halfH, std::cos(roll), std::sin(roll)},
-        {float(s.color.width),float(s.color.height),shift,eye.menu ? (eye.panel.active ? (eye.cinema?3.f:2.f) : 1.f) : 0.f},
+        {float(s.color.width),float(s.color.height),shift,eye.deathView && eye.panel.active ? -1.f : eye.menu ? (eye.panel.active ? (eye.cinema?3.f:2.f) : 1.f) : 0.f},
         {pointer ? eye.cursorX : -1.f, eye.cursorY, s.radio ? 1.f : 0.f, 0},{},{},
-        {0,0,detail,float(spawn)}};
+        {},{0,0,detail,float(spawn)}};
+    std::memcpy(params.sight,eye.sight,sizeof params.sight);
+    if(eye.glassPass){params.optics[1]=1;params.frame[2]=0;params.pointer[2]=0;}
+    if(eye.mirror){params.optics[0]=1;params.pointer[2]=0;}
     std::memcpy(params.hands,eye.hands,sizeof params.hands);
     std::memcpy(params.panel,eye.panel.basis,sizeof params.panel);
     D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
@@ -458,7 +582,17 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
 
     ID3D11DeviceContext* ctx = s.commands.Get();
     D3D11_VIEWPORT viewport{0, 0, float(out.Width), float(out.Height), 0, 1};
-    ID3D11ShaderResourceView* inputs[]{s.color.view.Get(), shift ? s.depth.view.Get() : nullptr, spawn?s.spawnView.Get():nullptr};
+    if(eye.mirror){
+        if(!s.mirror.view)return false;
+        const float span=eye.mirrorSide<0?viewport.Width:viewport.Width*.5f;
+        const float k=std::min(span/s.mirror.width,viewport.Height/s.mirror.height);
+        viewport.Width=k*s.mirror.width; viewport.Height=k*s.mirror.height;
+        viewport.TopLeftX=(span-viewport.Width)*.5f+(eye.mirrorSide==1?span:0);
+        viewport.TopLeftY=(out.Height-viewport.Height)*.5f;
+        const float black[]={0,0,0,1};
+        if(eye.mirrorSide!=1)ctx->ClearRenderTargetView(target.Get(),black);
+    }
+    ID3D11ShaderResourceView* inputs[]{eye.mirror?s.mirror.view.Get():s.color.view.Get(), shift ? s.depth.view.Get() : nullptr, spawn?s.spawnView.Get():nullptr};
     ID3D11SamplerState* samplers[]{s.linear.Get(), s.point.Get()};
     ctx->UpdateSubresource(s.constants.Get(), 0, nullptr, &params, 0, 0);
     ctx->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
@@ -472,11 +606,21 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
     ctx->PSSetSamplers(0, 2, samplers);
     ctx->PSSetConstantBuffers(0, 1, s.constants.GetAddressOf());
     ctx->Draw(3, 0);
+    if(s.updateLight && !eye.menu && !eye.mirror){
+        D3D11_VIEWPORT pixel{0,0,1,1,0,1};
+        ctx->OMSetRenderTargets(1,s.lightTarget.GetAddressOf(),nullptr);
+        ctx->RSSetViewports(1,&pixel);
+        ctx->OMSetBlendState(s.adapt.Get(),nullptr,~0u);
+        ctx->PSSetShader(s.room.Get(),nullptr,0);
+        ctx->Draw(3,0);
+        s.updateLight=false;
+    }
     ComPtr<ID3D11CommandList> list;
     if (!ok(ctx->FinishCommandList(FALSE, &list), "finish eye")) return false;
     s.immediate->ExecuteCommandList(list.Get(), TRUE);
     return true;
 }
 
-void Stereo::shutdown() { state_.reset(); }
+void Stereo::shutdown() { monitor_=nullptr; state_.reset(); }
+ID3D11ShaderResourceView* Stereo::sceneLight() const{return state_?state_->light.Get():nullptr;}
 bool Stereo::hasDepth() const { return state_ && state_->captured && state_->stereo; }

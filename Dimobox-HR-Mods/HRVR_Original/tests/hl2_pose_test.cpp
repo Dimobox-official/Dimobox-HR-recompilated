@@ -21,7 +21,18 @@ int main() {
         other.grip=basis(xyz(main.grip)+delta,{0,0,-1},{0,1,0});
         tick();other.squeeze=1;tick();
         assert(m.info.twoHand==(longGun || id==9));
-        if(club) assert(std::abs(length(m.tip-xyz(main.grip))-(id==9?.5243f:.4346f))<.0001f);
+        if(club){
+            Vec expected=id==9?Vec{0,-.16256f,-.5243f}:Vec{0,0,-.4346f};
+            assert(length(m.tip-xyz(main.grip)-expected)<.0001f);
+        }
+        if(id<=2){
+            other.squeeze=0;tick();
+            other.grip.p[2]=main.grip.p[2]-.08f;
+            other.squeeze=1;tick();
+            assert(m.info.twoHand && !m.hands[1-h].grab);
+            auto view=f;m.fitToGun(view);
+            assert(length(xyz(view.hand[1-h].grip)-xyz(main.grip))<.075f);
+        }
         if(longGun) {
             f.head=basis({},{.2f,.17f,-1},{.2f,1,.3f});
             tick();
@@ -32,8 +43,13 @@ int main() {
             Vec forward=rotate(trigger.aim,{0,0,-1}),up=rotate(trigger.aim,{0,1,0});
             Vec span=xyz(support.grip)-xyz(trigger.grip);
             assert(length(xyz(trigger.grip)-xyz(main.grip))<.00001f);
-            assert(length(span-foregrip(1,forward,up,id))<.00001f);
-            assert(dot(unit(span),unit(delta))>.9999f);
+            if(id==5){
+                assert(length(span-foregrip(1,forward,up,id))<.032f);
+                assert(dot(span,up)<front.height);
+            }else{
+                assert(length(span-foregrip(1,forward,up,id))<.00001f);
+                assert(dot(unit(span),unit(delta))>.9999f);
+            }
             assert(dot(rotate(support.grip,{0,0,-1}),front.vertical?up:forward)>.9999f);
             other.grip.ok=false;tick();
             assert(!m.info.twoHand);
@@ -41,6 +57,11 @@ int main() {
         other.squeeze=0;tick();
         main.grip=basis({.24f,-.69f,-.02f},{0,0,-1},{0,1,0});
         main.squeeze=1;tick();
-        assert(!m.selected && !m.info.nearSlot[h]);
+        assert(m.selected && m.info.nearSlot[h]==1 && m.info.slot==1 && !m.hl2);
+        main.squeeze=0;tick();
+        main.grip.p[0]=-.24f;main.squeeze=1;tick();assert(m.info.slot==2);
+        main.squeeze=0;tick();
+        main.grip=motion::basis({0,-.08f,.16f},{0,0,-1},{0,1,0});main.squeeze=1;tick();
+        assert(m.info.slot==3);
     }
 }

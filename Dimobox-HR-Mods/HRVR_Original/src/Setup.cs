@@ -316,8 +316,10 @@ internal static partial class Setup
         {
 #if MOD_LOADER
             if (mode == "") mode = "--pc";
+            bool steamXR = mode == "--steamvr" || mode == "--check-steamvr";
+            if (steamXR) mode = mode == "--steamvr" ? "--vr" : "--check";
             if (args.Length > 1 || (mode != "--pc" && mode != "--vr" && mode != "--check" && mode != "--prepare"))
-                throw new ArgumentException("Поддерживаются параметры --pc, --vr, --check и --prepare.");
+                throw new ArgumentException("Поддерживаются параметры --pc, --vr, --steamvr, --check, --check-steamvr и --prepare.");
 #else
             if (args.Length > 1 || (mode != "" && mode != "--preview" && mode != "--hands" && mode != "--check" && mode != "--prepare"))
                 throw new ArgumentException("Поддерживаются параметры --hands, --preview, --check и --prepare.");
@@ -328,6 +330,18 @@ internal static partial class Setup
             start.UseShellExecute = false;
 #if MOD_LOADER
             start.EnvironmentVariables["DIMOBOX_MODS"] = "1";
+            if (steamXR) {
+                string manifest=null;
+                foreach(string common in CommonFolders()) {
+                    var path=Path.Combine(common,@"SteamVR\steamxr_win64.json");
+                    if(File.Exists(path) && File.Exists(Path.Combine(common,@"SteamVR\bin\vrclient_x64.dll"))) {
+                        manifest=path;
+                        break;
+                    }
+                }
+                if(manifest==null)throw new FileNotFoundException("Не найден SteamVR. Для системного OpenXR используй --vr.");
+                start.EnvironmentVariables["XR_RUNTIME_JSON"]=manifest;
+            }
 #endif
             start.WorkingDirectory = Game;
             using (var launcher = Process.Start(start))

@@ -23,7 +23,7 @@ void pose(VrPose& out,const XrPosef& p) {
 #define CHECK_XR(x) do { if (!ok((x), #x)) return false; } while(0)
 
 bool Headset::init(ID3D11Device *device,float scale) {
-    lost = false;
+    lost = exitRequested = false;
     const char *extensions[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
     strcpy(ci.applicationInfo.applicationName,"Dimobox HR Redux Original");
@@ -85,10 +85,21 @@ bool Headset::init(ID3D11Device *device,float scale) {
         e.h=std::min(int(c.maxImageRectHeight),int(std::lround(scale*c.recommendedImageRectHeight)));
         XrSwapchainCreateInfo chain{XR_TYPE_SWAPCHAIN_CREATE_INFO};
         chain.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+        chain.usageFlags|=XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT;
         chain.format=fmt;
         chain.sampleCount=chain.faceCount=chain.arraySize=chain.mipCount=1;
         chain.width=e.w; chain.height=e.h;
-        CHECK_XR(xrCreateSwapchain(session,&chain,&e.chain));
+        XrResult created=xrCreateSwapchain(session,&chain,&e.chain);
+        {
+            copyEye[i]=XR_SUCCEEDED(created);
+            if(!copyEye[i]){
+                // Keep XR usable on runtimes that refuse transfer-source images.
+                vrLog("XR mirror unsupported (%d), retrying projection only",int(created));
+                chain.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+                created=xrCreateSwapchain(session,&chain,&e.chain);
+            }
+        }
+        if(!ok(created,"xrCreateSwapchain"))return false;
         CHECK_XR(xrEnumerateSwapchainImages(e.chain,0,&count,nullptr));
         if(!count) return false;
         e.images.assign(count,{XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
@@ -105,10 +116,17 @@ bool Headset::events() {
         auto r=xrPollEvent(inst,&buffer);
         if(r==XR_EVENT_UNAVAILABLE) return true;
         if(!ok(r,"xrPollEvent") || buffer.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) return false;
+        if(buffer.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
+            auto& change=reinterpret_cast<XrEventDataReferenceSpaceChangePending&>(buffer);
+            if(change.session==session && change.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL)
+                spaceChange=change.changeTime;
+            continue;
+        }
         if(buffer.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) continue;
         auto& ev=reinterpret_cast<XrEventDataSessionStateChanged&>(buffer);
         if(ev.session!=session) continue;
         vrLog("XR state %d",int(ev.state));
+        if(!focus && ev.state==XR_SESSION_STATE_FOCUSED)recentered=true;
         focus=ev.state==XR_SESSION_STATE_FOCUSED;
         if(ev.state==XR_SESSION_STATE_READY && !running) {
             XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
@@ -118,7 +136,10 @@ bool Headset::events() {
         } else if(ev.state==XR_SESSION_STATE_STOPPING && running) {
             running=false;
             CHECK_XR(xrEndSession(session));
-        } else if(ev.state==XR_SESSION_STATE_LOSS_PENDING || ev.state==XR_SESSION_STATE_EXITING) return false;
+        } else if(ev.state==XR_SESSION_STATE_LOSS_PENDING || ev.state==XR_SESSION_STATE_EXITING) {
+            exitRequested=ev.state==XR_SESSION_STATE_EXITING;
+            return false;
+        }
     }
 }
 bool Headset::begin(VrFrame& frame) {
@@ -134,6 +155,7 @@ bool Headset::begin(VrFrame& frame) {
        !ok(xrBeginFrame(session,&begin),"xrBeginFrame")) {lost=true;return false;}
     open=true; canSubmit=false;
     predicted=fs.predictedDisplayTime;
+    if(spaceChange && predicted>=spaceChange){recentered=true;spaceChange=0;}
     if(!fs.shouldRender) return true;
     XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
     li.viewConfigurationType=stereoType;
@@ -173,6 +195,14 @@ bool Headset::draw(int i,Stereo& renderer,const EyeView &params) {
     bool done=index<e.images.size() && renderer.draw(e.images[index].texture,fmt,params);
     if(done && overlay && frameSource && hands && !overlay->draw(e.images[index].texture,fmt,*frameSource,i,*hands))
         vrLog("Glove overlay failed for eye %d",i);
+    if(done && overlay && params.sight[0][3]==6){
+        EyeView lens=params;lens.glassPass=true;
+        done=renderer.draw(e.images[index].texture,fmt,lens);
+    }
+    if(done && copyEye[i]){
+        const bool pair=renderer.mirrorPair() && copyEye[0] && copyEye[1];
+        if(pair || i==1 || !copyEye[1])renderer.mirrorEye(e.images[index].texture,fmt,pair?i:-1);
+    }
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     CHECK_XR(xrReleaseSwapchainImage(e.chain,&release));
     return done;
@@ -211,6 +241,6 @@ void Headset::shutdown() {
     session=XR_NULL_HANDLE;
     if(inst) xrDestroyInstance(inst);
     inst=XR_NULL_HANDLE;
-    running=focus=false;
+    running=focus=recentered=false;spaceChange=0;
 }
 

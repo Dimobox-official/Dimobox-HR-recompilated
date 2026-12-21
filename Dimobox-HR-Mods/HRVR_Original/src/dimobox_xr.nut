@@ -16,6 +16,7 @@ local xr = {
 // @include hl2_game.nut
 // @include redux_world.nut
 // @include redux_catalog.nut
+// @include teleport.nut
 
 xr.readVec <- function(v,index)
 {
@@ -29,13 +30,13 @@ xr.decode <- function(text)
     local v = ::split(text, " \t\r\n");
     if ((v.len() != 8 && v.len() != 36 && v.len() != 39 && v.len() != 42 &&
          v.len() != 43 && v.len() != 44 && v.len() != 47 && v.len() != 49 && v.len() != 51 &&
-         v.len() != 52 && v.len() != 53 && v.len() != 54) || v[0].len() > 10 ||
+         v.len() != 52 && v.len() != 53 && v.len() != 54 && v.len() != 60) || v[0].len() > 10 ||
         (v[1] != "0" && v[1] != "1") || (v[4] != "0" && v[4] != "1")) return null;
     foreach (i, token in v)
     {
         local n = token.len();
         if (n == 0 || n > 24) return null;
-        local integer = i == 0 || (i >= 8 && i <= 13) || i == 23 || (i >= 36 && i < 51);
+        local integer = i == 0 || (i >= 8 && i <= 13) || i == 23 || (i >= 36 && i < 51) || (v.len()==60 && i>=51 && i<54);
         if (integer && n > 10) return null;
         local start = (!integer && token[0] == 45) ? 1 : 0;
         if (start == n) return null;
@@ -109,11 +110,12 @@ xr.decode <- function(text)
             result.terminalButton <- v[43].tointeger();
         }
         if (v.len() >= 47) {
-            if (v[44].len() > 2 || v[45].len() != 1 || (v[46] != "0" && v[46] != "1")) return null;
+            if (v[44].len() > 2 || v[45].len() > 3 || (v[46] != "0" && v[46] != "1")) return null;
             result.hl2 = v[44].tointeger();
             result.hl2Buttons = v[45].tointeger();
             result.flat = v[46] == "1";
-            if (result.hl2 >= hl2Profiles.len() || result.hl2Buttons > 7) return null;
+            if ((result.hl2!=0 && !profileFor(result.hl2)) || result.hl2Buttons > (result.flat ? 7 : 255) ||
+                (result.hl2Buttons>7 && !(result.hl2Buttons & 8))) return null;
             if (v.len() >= 49) {
                 result.reduxId = v[47].tointeger();
                 result.reduxAction = v[48].tointeger();
@@ -135,6 +137,13 @@ xr.decode <- function(text)
                         if (v[51]!="2" || v[52].len()>2 || result.flat) return null;
                         result.upgrade <- v[52].tointeger();
                         if (result.upgrade<1 || result.upgrade>45)return null;
+                    }
+                    if(v.len()==60){
+                        if(result.flat || v[51]!="3" || v[52].len()>8 || v[52].tointeger()<1 ||
+                           (v[53]!="0" && v[53]!="1")) return null;
+                        local p=readVec(v,54), d=readVec(v,57);
+                        if(p.LengthSq()>4 || d.LengthSq()<0.98 || d.LengthSq()>1.02)return null;
+                        result.blink <- {id=v[52].tointeger(),drop=v[53]=="1",pos=p,dir=d};
                     }
                     if (v.len()==54) {
                         local offset=readVec(v,51);
@@ -238,7 +247,13 @@ xr.leanCamera <- function(world,data)
         local rot = ::Quaternion(camera.GetWorldOrientation()).UnitInversed() * ::Quaternion(camera.GetOrientation());
         local view = ::Quaternion(world.qm_CachedCameraOrientation);
         local from = ::Vector(camera.GetWorldPosition()) - rot.UnitInversed().MulByVector(pos-basePos);
-        local delta = view.MulByVector(data.lean);
+        local offset=::Vector(data.lean);
+        if("eyeCm" in data){
+            // Keep the eye in front of the animated face, including when
+            // the wearer leans back. Still trace the full camera offset.
+            offset.Y=0.135+(offset.Y < -0.035 ? -0.035 : offset.Y);
+        }
+        local delta = view.MulByVector(offset);
         delta.Z+=lift;
         if (delta.LengthSq()>0.000004) {
             local to = from + delta * (1.0 + 0.06/delta.Length());
@@ -352,10 +367,19 @@ xr.ack <- function(now, ready, inMenu, yaw, pitch)
         " " + (redux.vehicle ? (redux.vehicle.third ? 2 : 1) : 0) +
         " " + laserCm + " " + redux.reason + " " + hudUpgrade + " " + hudUpgradeStatus + " " + (menuPage ? 1 : 0) +
         " " + ((redux.fly ? 1 : 0) | (redux.mask!=null ? 2 : 0));
+    if (!ready && !inMenu && flatMode==false) {
+        try {
+            local player=::q_World.GetUser();
+            if (player && ::q_World.GetArea()!=null && (player.qm_Dying || player.qm_DeathState)) status+=" D";
+        } catch(ignored) {}
+    }
     if(ready && !inMenu) {
+        if (!flatMode && "progressPacket" in this) status+=progressPacket(::q_World);
+        if (hl2.index && hl2.manual) status+=" M "+hl2.phases[hl2.index]+" "+hl2.token;
+        try { status+=blinkPacket(::q_World); } catch(ignored) {}
         try { status+=radarPacket(::q_World); } catch(ignored) {}
     }
-    if (status == lastStatus && now >= lastAck && now - lastAck < 0.20) return;
+    if (status == lastStatus && now >= lastAck && now - lastAck < (blink.state ? 0.045 : 0.20)) return;
     gameplay = ready;
     try
     {
@@ -386,6 +410,10 @@ xr.tick <- function()
             resetTerminal();
         }
         local pc = player(world);
+        local user=world.GetUser();
+        local landing=!pc && sample && sample.enabled && !sample.flat && gameplay &&
+            user && user.qm_HardLandingInProgress && !user.qm_DeathState && !user.qm_Dying &&
+            !user.qm_InCutscene && !user.qm_Cutscene && !::QSystem.IsPaused() && world.GetPC() && world.GetArea();
         ready = pc != null || (redux.map && redux.fly && world.GetArea()!=null && world.GetUser().qm_FreeCam && !::QSystem.IsPaused());
         if (!ready) {
             try { inMenu = mainMenu(world); } catch (ignored) {}
@@ -397,6 +425,8 @@ xr.tick <- function()
         reduxTick(world,pc,sample,now,inMenu);
         try {catalogRefresh(world,now);} catch (err) {redux.error=err.tostring();}
         local live = pc != null && !redux.fly && sample != null && sample.enabled;
+        try { blinkStep(world,pc,live ? sample : null,now); }
+        catch(e){blink.state=0;poseError=true;}
         try { traceLaser(live && !sample.flat && !redux.vehicle && !terminalState ? world : null,
                          live && !sample.flat && !redux.vehicle && !terminalState ? sample : null); }
         catch (ignored) {laserCm=0;}
@@ -418,6 +448,8 @@ xr.tick <- function()
                 terminalWarned = true;
             }
             if (live) {
+                if("qm_Sprint" in user && user.qm_Sprint && "qm_ZoomTarget" in user && user.qm_ZoomTarget>1.055)
+                    user.qm_ZoomTarget=1.055;
                 if ("reticle" in sample && sample.reticle!=100 && "RegisterPostPhysicsEvent" in world)
                     world.RegisterPostPhysicsEvent(reticleAfterPhysics);
                 try { if (!redux.vehicle) leanCamera(world,sample); } catch (e) { poseError = true; }
@@ -426,7 +458,7 @@ xr.tick <- function()
                     objects(world,null,null,now);
                     releaseFire(world);
                     if (sample.hl2 && !redux.vehicle) {
-                        sample.hl2Buttons=0;
+                        sample.hl2Buttons=sample.hl2Buttons & 8;
                         hl2Game(world,pc,sample,now);
                     }
                 } else {
@@ -448,6 +480,10 @@ xr.tick <- function()
                     }
                 }
                 apply(world,pc,sample);
+            } else if(landing) {
+                // Animation owns the body until it unlocks. Keep XR projection
+                // and the selected loadout; do not send a new pose to the actor.
+                objects(world,null,null,now); releaseFire(world); ready=true;
             } else release(world);
         }
     }
@@ -472,6 +508,7 @@ xr.resumeLevel <- function()
     resetTerminal();
     resetAchievements();
     generation++;
+    blink.state=blink.id=0; blink.cooldown=-1.0; blink.area=null;
     owner = -1;
     seq = -1;
     sample = null;
@@ -481,6 +518,7 @@ xr.resumeLevel <- function()
     lastRead = lastChange = lastAck = -1.0;
     lastStatus = "";
     objectHands = [null,null];
+    unbindMuzzle();
     eq.visual = null;
     hl2Reset();
     eq.pulseId = eq.fireId = -1;

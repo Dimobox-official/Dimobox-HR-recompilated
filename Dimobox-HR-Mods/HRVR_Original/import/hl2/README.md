@@ -2,6 +2,14 @@
 
 The Windows x64 release includes this tool and its Python runtime. Players only need a local Half-Life 2 installation for its weapon assets. Conversion works offline and reads the game files without modifying them.
 
+When Half-Life 2 VR is installed, the launcher additionally invokes
+`converter.exe --vr "<Half-Life 2 VR/hlvr>" "<new cache file>"` in a staging
+directory. This reads loose VR assets locally. The HRV1 file contains sized
+weapon records with four attachment positions in metres, native texture blocks
+and triangle lists grouped by rigid part. Keep the generated cache local.
+For optional WARP coverage place a converted file at
+`HRVR_Original/build/dimobox_hlvr1.dat` before running `build.ps1 -Tests`.
+
 ## Building from source
 
 Use 64-bit CPython 3.12 and PowerShell on Windows 10 or later. From the directory containing this file, run the following command.

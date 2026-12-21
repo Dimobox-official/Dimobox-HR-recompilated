@@ -8,6 +8,17 @@ xr.armor <- -1;
 xr.ammo <- -1;
 xr.ammoFraction <- 0;
 xr.xpFraction <- 0;
+xr.totalXp <- -1;
+xr.progressPacket <- function(world)
+{
+    if(totalXp<0) return "";
+    local kills=-1;
+    try {
+        local a=world.GetArea(), stats=a ? a.GetPlayerStatistics() : null;
+        if(stats && "Kills" in stats && stats.Kills>=0) kills=stats.Kills.tointeger();
+    } catch (ignored) {}
+    return " E "+totalXp+" "+kills;
+};
 xr.staminaFraction <- 0;
 xr.skillPoints <- 0;
 xr.modeMask <- 0;
@@ -77,6 +88,7 @@ xr.equipmentStats <- function(user, actor, weapon, slot, data, now)
     skillPoints = stats.GetCounter("SkillPoints").tointeger();
     if (skillPoints < 0) skillPoints = 0;
     // animatix_hud_3d_bars uses the actual level thresholds. XP is cumulative.
+    totalXp = stats.GetCounter("XP").tointeger();
     local level = stats.GetCounter("Level").tointeger(), levels = user.qm_LevelExp;
     xpFraction = 0;
     if (levels && level >= 0 && level + 1 < levels.len())
@@ -186,10 +198,59 @@ xr.gripOrientation <- function(forward, up)
     return ::Quaternion(0, 0, ::atan2(-localUp.X, localUp.Z)*deg) * look;
 };
 
+// Per-equipped-instance cosmetic callbacks. Never edit the global fire-mode
+// templates or replace OnShoot (projectiles, impact and ammo stay in Redux).
+xr.unbindMuzzle <- function() {
+    local visual=eq.visual;
+    if(!visual || !("flashes" in visual))return;
+    foreach(item in visual.flashes)
+        if(item.mode.OnShootFX==item.hook)item.mode.OnShootFX=item.original;
+    delete visual.flashes;
+};
+xr.bindMuzzle <- function(weapon) {
+    if(!eq.visual || "flashes" in eq.visual || !("qm_Modes" in weapon))return;
+    eq.visual.flashes <- [];
+    local visited={};
+    foreach(list in [weapon.qm_Modes,weapon.qm_ModesAfterUpgrade]){
+        if(!list)continue;
+        foreach(mode in list){
+            if(!mode || !("OnShootFX" in mode) || !("Name" in mode) || mode in visited)continue;
+            visited[mode] <- true;
+            local name=mode.Name, sound=null, rifle=false;
+            if(name=="minigun" || name=="minigun upg") rifle=true;
+            else if(name=="shotgun" || name=="shotgun shockwave" || name=="shotgun shockwave upg"){
+                sound="shotgun/shotgun_fire";rifle=true;
+            }else if(name=="grenade")sound="grenade/grenade_fire";
+            else if(name=="rocket" || name=="rocket upg")sound="rocket/rocket_fire";
+            else if(name=="plasma gun" || name=="plasma gun upgrade")sound="weapon_energy/plasma/plasma_fire";
+            else if(name=="plasma grenade" || name=="plasma grenade upgrade")sound="weapon_energy/plasma_grenade/plasma_grenade_fire";
+            else if(name!="plasma xray" && name!="plasma xray upgrade" && name!="rail" &&
+                    name!="sticky" && name!="sticky upg")continue;
+            local original=mode.OnShootFX;
+            local hook=function(w,n,p,q) : (original,rifle,sound) {
+                local state=::dimoboxXR;
+                if(!state.gunHidden || !state.eq.visual || state.eq.visual.id!=w.GetId() ||
+                   state.flatMode!=false || !state.sample || !state.sample.enabled)
+                    return original.call(this,w,n,p,q);
+                // The stereo overlay draws the flash at the tracked barrel.
+                // Keep sound and blend-tree events from the original mode.
+                if(rifle){
+                    local tree=w.GetBlendTree();
+                    if(tree && "FireRifle" in tree)tree.FireRifle();
+                }
+                if(sound)::CSoundEngine.PlayAndForget("player/player/weapons/"+sound,p.X,p.Y,p.Z);
+            };
+            eq.visual.flashes.push({mode=mode,original=original,hook=hook});
+            mode.OnShootFX=hook;
+        }
+    }
+};
+
 xr.releaseVisual <- function(world)
 {
     bladeHidden = false;
     gunHidden = false;
+    unbindMuzzle();
     local old = eq.visual;
     eq.visual = null;
     if (old == null || !world) return;
@@ -253,6 +314,7 @@ xr.equipmentModel <- function(world, actor, weapon, slot, data)
             hidden = false
         };
     }
+    if(replaceGun) bindMuzzle(weapon); else unbindMuzzle();
     // QWeapon.PostEquip can re-enable visibility after the equip event.
     // Hide only the live weapon entity. The original upper-body chunk also
     // contains the player's torso and has no readback for previous visibility.
@@ -425,6 +487,7 @@ xr.equipment <- function(world,pc,data,now)
     ammo = -1;
     ammoFraction = 0;
     xpFraction = 0;
+    totalXp = -1;
     staminaFraction = 0;
     skillPoints = 0;
     modeMask = 0;

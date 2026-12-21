@@ -996,9 +996,10 @@ bool ModMenu::draw(reshade::api::effect_runtime* runtime,ID3D11Texture2D* target
     const bool moved=std::abs(s.previousX-x)>.75f || std::abs(s.previousY-y)>.75f;
     if(moved) {s.previousX=x;s.previousY=y;}
     if((moved || (input&click)) && u>=0 && v>=0)s.pad=false;
-    int entry=focused && mainMenu?s.space.entry(u,v):-1;
-    unsigned pressed=s.ready && focused ? input&~s.held : 0;
-    s.ready=focused;s.held=input;
+    const bool interactive=focused || vr;
+    int entry=interactive && mainMenu?s.space.entry(u,v):-1;
+    unsigned pressed=s.ready && interactive ? input&~s.held : 0;
+    s.ready=interactive;s.held=input;
     if(pressed&pad) s.pad=true;
     const bool wasOpen=s.opened;
     if(arena) {

@@ -30,6 +30,7 @@ struct Bridge {
     Stereo renderer;
     Gloves gloves;
     bool mod=false,flat=false;
+    int mirror=1;
     bool showGloves=false, demo=false, toggle=false;
     ULONGLONG started=0;
     Controls controls;
@@ -39,31 +40,73 @@ struct Bridge {
     unsigned frames=0;
     bool xr=false, preview=false, previous=false, succeeded=false, failed=false;
 
+    ULONGLONG retryAt=0,unfocusedSince=0;
+    unsigned retries=0;
+    int inputMask=-1;
+    bool retryKey=false;
+    bool awaitingWake=true;
+    // On wake the VR monitor sometimes owns the foreground. Make a single
+    // request only for a VR status window, never take focus from other apps.
+    static bool restoreFromMonitor(HWND game) {
+        HWND front=GetForegroundWindow();
+        DWORD pid=0;
+        if(!front || !GetWindowThreadProcessId(front,&pid) || !pid)return false;
+        HANDLE proc=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+        if(!proc)return false;
+        wchar_t path[1024]{};
+        DWORD size=_countof(path);
+        bool read=QueryFullProcessImageNameW(proc,0,path,&size)!=0;
+        CloseHandle(proc);
+        if(!read)return false;
+        auto name=wcsrchr(path,L'\\');
+        if(!name || (_wcsicmp(name+1,L"vrmonitor.exe") && _wcsicmp(name+1,L"OculusDash.exe")))return false;
+        if(GetForegroundWindow()!=front)return false;
+        SetForegroundWindow(game);
+        return GetForegroundWindow()==game;
+    }
+    void disconnect(bool quit) {
+        controls.suspend();
+        headset.shutdown();
+        xr=succeeded=false;
+        inputMask=-1;
+        unfocusedSince=0;
+        // A user exit should not immediately reopen the headset.
+        if(quit) {
+            retryAt=~ULONGLONG(0);
+            vrLog("XR exited by runtime. F7 in the game to reconnect.");
+            return;
+        }
+        unsigned delay=retries<3?3500:retries<6?10000:30000;
+        retries++;
+        retryAt=GetTickCount64()+delay;
+        vrLog("XR disconnected. Retrying in %u ms, or press F7 in Redux.",delay);
+    }
+    bool connect() {
+        xr=headset.init(device,controls.settings.scale);
+        if(!xr)disconnect(false);
+        else vrLog("OpenXR session created, waiting for focus");
+        return xr;
+    }
     bool start(Runtime *rt,bool emulate) {
         owner=rt;
         preview=emulate;
         device=reinterpret_cast<ID3D11Device*>(rt->get_device()->get_native());
         controls.settings.load();
+        controls.motion.manual=controls.settings.manualReload;
+        mirror=GetPrivateProfileIntW(L"VR",L"MirrorEye",1,L".\\DimoboxVR.ini");
         controls.motion.eyeCm=std::clamp(int(GetPrivateProfileIntW(L"VR",L"EyeHeightCm",185,L".\\DimoboxVR.ini")),140,205);
         mod=mods::enabled();flat=mod && !preview && GetEnvironmentVariableW(L"DIMOBOX_MOD_FLAT",nullptr,0)>0;
-        vrLog("Dimobox Redux 0.6.6  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
+        vrLog("Dimobox Redux 0.6.13  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
         if(!flat) vrLog("VR standing eyes=%d cm, vertical FOV=%.1f",
                          controls.motion.eyeCm,controls.settings.vfov);
-        if(!device || (!flat && !renderer.init(device))) return false;
+        if(!device || !renderer.init(device)) return false;
         started=GetTickCount64();
         showGloves=(flat || controls.settings.gloves) && gloves.init(device,".",flat);
         if(mod)controls.startMods(device,flat,showGloves && gloves.hasHl2());
         controls.motion.overlay=showGloves && gloves.hasKatana();
         controls.motion.gunOverlay=showGloves && gloves.hasFirearms();
         if(!showGloves) vrLog("Gloves disabled, using tracking markers");
-        if(!preview && !flat) {
-            xr=headset.init(device,controls.settings.scale);
-            if(!xr) {
-                headset.shutdown();
-                vrLog("Headset unavailable. The original game stays on the monitor.");
-                return false;
-            }
-        }
+        if(!preview && !flat)connect();
         return true;
     }
     void stop() {
@@ -199,11 +242,20 @@ struct Bridge {
                 auto fmt=desc.Format;
                 if(fmt==DXGI_FORMAT_R8G8B8A8_TYPELESS)fmt=DXGI_FORMAT_R8G8B8A8_UNORM;
                 if(fmt==DXGI_FORMAT_B8G8R8A8_TYPELESS)fmt=DXGI_FORMAT_B8G8R8A8_UNORM;
+                const bool ads=iw5::valid(info.selectedId) && info.zoom && info.optic &&
+                    info.reloadProgress<0 && info.sprint<.2f && renderer.capture(color,nullptr);
                 if(!gloves.draw(color,fmt,f,0,info)) {
                     vrLog("Flat weapon render failed, disabling arsenal");
                     controls.options.hl2=controls.options.assetsHL2=false;
                 } else if(!succeeded){
                     succeeded=true;vrLog("First flat viewmodel rendered");
+                }
+                if(ads){
+                    EyeView lens{};
+                    lens.left=f.fov[0][0];lens.right=f.fov[0][1];lens.up=f.fov[0][2];lens.down=f.fov[0][3];
+                    lens.vfov=lens.up*2*tracking::deg;lens.glassPass=true;
+                    lens.opticView(info.optic,{0,0,-.256f},{0,0,-1},{1,0,0},info.optic>=3?.076f:.037f);
+                    renderer.draw(color,fmt,lens);
                 }
             }
             controls.drawMods(owner,color,hwnd);
@@ -227,11 +279,44 @@ struct Bridge {
             }
             return;
         }
+        bool key=here && (GetAsyncKeyState(VK_F7)&0x8000);
+        bool manual=key && !retryKey;
+        retryKey=key;
+        if(manual && xr)disconnect(false);
+        if(!xr) {
+            if(!manual && (GetTickCount64()<retryAt || IsIconic(hwnd)))return;
+            if(!connect())return;
+        }
         VrFrame f;
         if(!headset.begin(f)) {
-            controls.suspend();
-            if(headset.ended()) {failed=true;headset.shutdown();}
+            awaitingWake=true;
+            if(headset.ended())disconnect(headset.exiting());
+            else controls.suspend();
             return;
+        }
+        if(!headset.focused())awaitingWake=true;
+        if((awaitingWake || headset.recentered) && headset.focused() && f.render){
+            headset.recentered=false;
+            controls.suspend();
+            vrLog("OpenXR tracking resumed. Reset anchor and Touch edges");
+            awaitingWake=false;
+            if(!here && !IsIconic(hwnd))here=restoreFromMonitor(hwnd);
+        }
+        const auto input=tracking::InputFocus::frame(headset.focused(),f.render,here);
+        const int mask=(headset.focused()?1:0)|(here?2:0)|(f.render?4:0)|
+            (f.hand[0].grip.ok?8:0)|(f.hand[1].grip.ok?16:0);
+        if(inputMask!=mask) {
+            inputMask=mask;
+            vrLog("XR focus=%d game window=%d render=%d hands=%d/%d",
+                  int(headset.focused()),int(here),int(f.render),int(f.hand[0].grip.ok),int(f.hand[1].grip.ok));
+        }
+        if(headset.focused()){
+            retries=0;
+            unfocusedSince=0;
+        } else if(!unfocusedSince)unfocusedSince=GetTickCount64();
+        else if(unfocusedSince!=~ULONGLONG(0) && GetTickCount64()-unfocusedSince>6500){
+            vrLog("OpenXR has no input focus. Close headset dashboard or desktop theatre.");
+            unfocusedSince=~ULONGLONG(0);
         }
         auto* spawnSurface=mod && f.render ? renderer.spawnSurface() : nullptr;
         if(mod && f.render)controls.drawMods(owner,color,hwnd,spawnSurface);
@@ -242,7 +327,7 @@ struct Bridge {
         }
         EyeView eyes[2]{};
         eyes[0].menu=true;
-        if(here && headset.focused()) controls.step(hwnd,f,headset.actions,aspect,eyes[0],spawnSurface!=nullptr);
+        if(input.tracked) controls.step(hwnd,f,headset.actions,aspect,eyes[0],spawnSurface!=nullptr,input.desktop);
         else controls.suspend();
         eyes[1]=eyes[0];
         float sep=tracking::separation(f)*controls.settings.separation;
@@ -252,7 +337,7 @@ struct Bridge {
             if(e.menu || e.spawn) e.panel=controls.mainScreen.forEye(f.eye[i]);
             e.vfov=controls.settings.vfov;
             e.left=f.fov[i][0];e.right=f.fov[i][1];e.up=f.fov[i][2];e.down=f.fov[i][3];
-            if(here && headset.focused() && !showGloves && controls.settings.markers)
+            if(input.tracked && !showGloves && controls.settings.markers)
                 for(int h=0;h<2;++h) tracking::marker(f.eye[i],f.hand[h],e.hands[h]);
         }
         GloveInfo display=controls.motion.info;
@@ -261,10 +346,37 @@ struct Bridge {
             // Restore free hand poses so the gun cannot obscure the terminal.
             display.drawGun=display.drawBlade=display.twoHand=display.wheel=display.arsenal=false;
             display.hl2Weapon=0;
+            auto& hand=f.hand[1];
+            if(hand.grip.ok && hand.aim.ok){
+                using namespace motion;
+                display.pointingHand=1;
+                auto d=rotate(hand.aim,{0,0,-1});
+                auto up=rotate(hand.aim,{0,1,0});
+                auto side=rotate(hand.aim,{1,0,0});
+                auto anchor=xyz(hand.grip);
+                hand.grip=basis(anchor,up,d*(-1.f));
+                display.menuBeamStart=anchor+d*.127f+up*.022f+side*.012f;
+                display.menuBeamEnd=display.menuBeamStart+d*1.35f;
+            }
         }
         else {
             controls.motion.fitToHandle(f);
             controls.motion.fitToGun(f);
+            const auto& g=f.hand[display.mainHand];
+            if(showGloves && display.drawGun && !display.wheel && !display.arsenal && iw5::valid(display.selectedId)){
+                int kind=display.optic;
+                if(kind && g.aim.ok && g.grip.ok)for(int i=0;i<2;++i){
+                    auto view=[&](tracking::Vec v){return tracking::rotate(f.eye[i],tracking::rotate(g.aim,v),true);};
+                    auto pos=tracking::relativePosition(f.eye[i],g.grip);
+                    auto local=lensPosition(display.hl2Weapon,display.selectedId,kind);
+                    if(!display.mainHand)local.x=-local.x;
+                    float radius[]={0,.0125f,.0145f,.014f,.0117f};
+                    eyes[i].opticView(kind,motion::operator+(pos,view(local)),view({0,0,-1}),view({1,0,0}),radius[kind]);
+                }
+            }else if(showGloves && display.drawGun && !display.wheel && !display.arsenal &&
+               manualRig(display.hl2Weapon) && (display.hl2Weapon==6 || display.hl2Weapon==3)){
+                for(int i=0;i<2;++i)eyes[i].setSight(f.eye[i],g.grip,g.aim,display.hl2Weapon,display.mainHand==1);
+            }
         }
         if((eyes[0].spawn || (eyes[0].menu && !eyes[0].cinema)) && eyes[0].cursorX>=0 &&
            controls.mainScreen.anchor.ok){
@@ -273,12 +385,26 @@ struct Bridge {
             if(aim.ok){
                 auto point=tracking::rotate(anchor,tracking::pointerRay(anchor,aim,true,0,controls.mainScreen.distance()));
                 display.menuBeamStart={aim.p[0],aim.p[1],aim.p[2]};
+                const int index=eyes[0].spawn?1:controls.menuHand;
+                auto& grip=f.hand[index].grip;
+                if(grip.ok){
+                    using namespace motion;
+                    display.pointingHand=index;
+                    auto end=xyz(anchor)+point;
+                    auto dir=unit(end-xyz(grip));
+                    auto palmUp=rotate(aim,{0,1,0});
+                    grip=basis(xyz(grip),palmUp,dir*(-1.f));
+                    display.menuBeamStart=xyz(grip)+dir*.136f;
+                }
                 display.menuBeamEnd={point.x+anchor.p[0],point.y+anchor.p[1],point.z+anchor.p[2]};
             }
         }
+        if(!eyes[0].menu && !eyes[0].spawn)display.sceneLight=renderer.sceneLight();
         display.english=controls.settings.english;
         display.hudTimeMs=GetTickCount64();
-        headset.end(&renderer,eyes,showGloves && here && headset.focused() && !eyes[0].cinema?&gloves:nullptr,&f,&display);
+        renderer.mirrorTarget(mirror && input.tracked ? color : nullptr,mirror==1);
+        headset.end(&renderer,eyes,showGloves && input.tracked && !eyes[0].cinema?&gloves:nullptr,&f,&display);
+        renderer.mirrorTarget(nullptr);
         if(!succeeded && !headset.ended()) {
             vrLog("First XR projection submitted");
             succeeded=true;

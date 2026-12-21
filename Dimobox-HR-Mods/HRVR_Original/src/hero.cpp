@@ -97,10 +97,16 @@ struct Rig {
         if(info.drawGun && info.mainHand==h && (info.slot==1||info.slot==2)) {
             curl[0]=.78f;curl[1]=.31f+.46f*pressure(hand.trigger);
             std::fill(curl+2,curl+5,.88f);
+        } else if(info.drawGun && h!=info.mainHand && (info.spare || info.pull>0 || info.extract>0)){
+            curl[0]=.71f;std::fill(curl+1,curl+5,info.spare?.78f:.64f);
+            if(info.spare && info.hl2Weapon==5){curl[0]=.60f;curl[1]=.43f;curl[2]=.61f;}
+            if(info.hl2Weapon==5 && !info.spare)std::fill(curl+1,curl+5,.50f);
         } else if(info.drawGun && info.twoHand && h!=info.mainHand) {
-            curl[0]=.50f;std::fill(curl+1,curl+5,.64f);
+            curl[0]=.50f;std::fill(curl+1,curl+5,info.hl2Weapon==5?.50f:.64f);
         } else if((!info.terminal && info.slot==3 && info.mainHand==h) || (info.twoHand && h!=info.mainHand)){
             curl[0]=.80f;std::fill(curl+1,curl+5,.9f);
+        } else if(info.pointingHand==h){
+            curl[0]=.42f; curl[1]=0; curl[2]=curl[3]=curl[4]=.80f;
         } else if(info.heldMask&(1<<h)){
             curl[0]=.55f;std::fill(curl+1,curl+5,.6f);
         } else if(hand.b2 && !h) {
@@ -192,6 +198,21 @@ Output vs(Mesh v){
 }
 Texture2D diffuse:register(t0),normalMap:register(t1),specMap:register(t2),glow:register(t3);
 SamplerState detail:register(s0);
+// Catmull-Rom reconstruction for close-up fabric. Combine the two central
+// weights with hardware bilinear filtering. Keep anisotropy for distant hands.
+float3 fabric(float2 uv,float2 size){
+    float2 s=uv*size-.5, f=frac(s), centre=floor(s)+.5;
+    float2 w0=-.5*f*(1-f)*(1-f), w3=-.5*f*f*(1-f);
+    float2 middle=1-w0-w3;
+    float2 w2=f*(.5+f*(2-1.5*f));
+    float2 p[3]={(centre-1)/size,(centre+w2/middle)/size,(centre+2)/size};
+    float2 w[3]={w0,middle,w3};
+    float3 value=0;
+    [unroll] for(int y=0;y<3;y++) [unroll] for(int x=0;x<3;x++)
+        value+=w[x].x*w[y].y*diffuse.SampleLevel(detail,float2(p[x].x,p[y].y),0).rgb;
+    return saturate(value);
+}
+Texture2D<float4> roomLight:register(t7);
 float4 ps(Output v):SV_Target {
     float2 uv=v.uv;
     float3 q=v.q;
@@ -213,15 +234,22 @@ float4 ps(Output v):SV_Target {
     float spec=dot(specMap.Sample(detail,uv).rgb,float3(.3,.59,.11));
     float highlight=pow(saturate(dot(n,normalize(light+view))),34);
     float edge=pow(1-saturate(dot(view,n)),3);
-    float4 col=diffuse.Sample(detail,uv);
+    float4 col=diffuse.SampleBias(detail,uv,-.38);
     clip(col.a-.3);
     // Small local contrast boost on the glove only, using the next mip
     // of the same art. No scene-space filter or low-resolution hand pass.
     float3 broad=diffuse.SampleLevel(detail,uv,1).rgb;
-    float zoom=saturate(1.7-max(length(du),length(dv))*2048);
-    float3 base=max(col.rgb*.75,col.rgb+.42*zoom*(col.rgb-broad));
+    uint width,height;
+    diffuse.GetDimensions(width,height);
+    float2 extent=float2(width,height);
+    float zoom=1-smoothstep(.72,1.35,max(length(du*extent),length(dv*extent)));
+    float3 tex=col.rgb;
+    [branch] if(zoom>0)tex=lerp(tex,fabric(uv,extent),zoom);
+    float3 base=tex+clamp(.42*zoom*(tex-broad),-.22*tex,.26*tex);
     float3 rgb=base*(.53+.85*saturate(dot(n,light))+.48*saturate(dot(n,view)));
     rgb+=(.07+spec)*float3(.74,.87,1)*(.61*highlight+.36*edge);
+        float4 roomTint=roomLight.Load(int3(0,0,0));
+        if(roomTint.a>.5)rgb*=roomTint.rgb;
     rgb+=glow.Sample(detail,uv).rgb*1.65;
     if(linearTarget<.5) rgb=pow(max(rgb,0),1.0/2.2);
     return float4(rgb,1);
@@ -243,6 +271,29 @@ struct Hero::State {
     std::vector<float> invBind;
     std::vector<Mat> ref;
     Rig rigs[2];
+    bool legs=false;
+    V hip[2]{},knee[2]{},ankle[2]{};
+    unsigned char segment[256]{};
+
+    void poseLegs(const VrFrame& f,const GloveInfo& g) {
+        float yaw=tracking::beltYaw(f.head);
+        float scale=g.eyeHeight/1.69f,c=std::cos(yaw)*scale,s=std::sin(yaw)*scale;
+        // The eyes sit ahead of the belt when looking down.
+        V o=vec(f.head.p)-V{.29f*s,g.eyeHeight+.123f*scale,-.29f*c};
+        Mat pose[7]={{-c,0,-s,0, -s,0,c,0, 0,scale,0,0, o.x,o.y,o.z,1}};
+        for(int h=0;h<2;h++){
+            float phase=g.stride+h*3.141593f,lift=std::max(0.f,std::sin(phase))*g.walk;
+            float pitch=-.55f-g.walkZ*.26f*std::cos(phase)-.26f*lift;
+            Mat upper=mul(about({0,1,0},(h?.115f:-.115f)+g.walkX*.23f*std::cos(phase),hip[h]),
+                          about({1,0,0},pitch,hip[h]).data());
+            Mat lower=mul(upper,about({1,0,0},.055f+.54f*lift,knee[h]).data());
+            Mat boot=mul(lower,about({1,0,0},-pitch-.055f-.54f*lift,ankle[h]).data());
+            pose[1+3*h]=mul(pose[0],upper.data());
+            pose[2+3*h]=mul(pose[0],lower.data());
+            pose[3+3*h]=mul(pose[0],boot.data());
+        }
+        for(size_t i=0;i<ref.size();++i)skin.bones[i]=pose[segment[i]];
+    }
     Palette skin{};
     ComPtr<ID3D11Buffer> vertex,index,palette;
     ComPtr<ID3D11InputLayout> layout;
@@ -264,6 +315,19 @@ bool Hero::init(ID3D11Device* device,const char* dir){
     s->ref.resize(n);
     std::memcpy(s->ref.data(),ref.data(),n*sizeof(Mat));
     for(int h=0;h<2;h++) if(!s->rigs[h].setup(model,s->ref,h))return false;
+    s->legs=std::any_of(model.groups.begin(),model.groups.end(),[](auto& g){return g.side==2;});
+    for(int h=0;h<2;h++){
+        std::string prefix=h?"Right":"Left";
+        auto bind=[&](const char* joint,int segment,V* pivot=nullptr){
+            int b=model.bone(prefix+joint);
+            if(b<0||size_t(b)>=n){if(pivot)s->legs=false;return;}
+            s->segment[b]=3*h+segment;
+            if(pivot)*pivot=vec(s->ref[b].data()+12);
+        };
+        bind("UpLeg",1,&s->hip[h]);bind("ThighRoll",1);
+        bind("Leg",2,&s->knee[h]);bind("KneeRoll",2);
+        bind("Foot",3,&s->ankle[h]);bind("ToeBase",3);
+    }
     s->invBind=std::move(model.sk.invBind);
     s->groups=std::move(model.groups);
     s->maps.resize(model.dds.size());
@@ -308,9 +372,11 @@ bool Hero::init(ID3D11Device* device,const char* dir){
     state_=std::move(s);
     return true;
 }
+bool Hero::hasLegs() const { return state_ && state_->legs; }
 void Hero::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int side,const GloveInfo& info,bool srgb) {
     auto& s=*state_;
-    s.rigs[side].pose(f.hand[side],side,info,s.ref,s.invBind,s.skin);
+    if(side==2){if(!s.legs)return;s.poseLegs(f,info);}
+    else s.rigs[side].pose(f.hand[side],side,info,s.ref,s.invBind,s.skin);
     s.skin.linearTarget=srgb?1.f:0.f;
     UINT stride=sizeof(HeroData::Vertex),offset=0;
     ctx->IASetVertexBuffers(0,1,s.vertex.GetAddressOf(),&stride,&offset);

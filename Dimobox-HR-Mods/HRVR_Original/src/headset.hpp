@@ -27,7 +27,9 @@ class Headset {
     XrView views[2]{{XR_TYPE_VIEW},{XR_TYPE_VIEW}};
     XrTime predicted{};
     DXGI_FORMAT fmt{};
+    bool copyEye[2]{},exitRequested=false;
     bool running{}, open{}, canSubmit{}, lost{}, focus{};
+    XrTime spaceChange{};
     bool events();
     bool draw(int eye,Stereo& renderer,const EyeView &params);
     Gloves* overlay{};
@@ -35,7 +37,9 @@ class Headset {
     const GloveInfo* hands{};
 public:
     Actions actions;
+    bool recentered=false;
     bool focused() const { return focus && running && !lost; }
+    bool exiting() const { return exitRequested; }
     bool ended() const { return lost; }
     bool init(ID3D11Device *device,float scale);
     // When true, end() is required even if rendering is skipped.

@@ -172,6 +172,7 @@
  };
  run(17);
  assert(box.vehicle && box.vehicle.third);
+ assert(::direction.Y < -0.99);
  local carid=box.vehicle.oid;
  local advancing=function() : (bridge,w,pl,dat,box) {
     local t=box.vehicle.time;
@@ -184,6 +185,7 @@
  advancing();
  assert(a.p.Y>3 && camera.p.Y < -8 && camera.p.Y > -9 && !a.body.visible && !a.gun.visible);
  assert(w.objs[carid].t.Position.Y==a.p.Y);
+ assert(::direction.Y < -0.99);
  run(20);
  assert(box.vehicle && !box.vehicle.third);
  advancing();

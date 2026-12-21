@@ -10,6 +10,7 @@
 struct Settings {
     float vfov=95, scale=1, separation=1, snap=30, mouse=10;
     float hipDrop=.69f,lean=.28f;
+    bool manualReload=true;
     bool smooth=false, point=true, controllerMove=true, markers=true, gloves=true, english=false;
     void load();
 };
@@ -17,6 +18,10 @@ class Controls {
     tracking::Turn turning;
     mods::Audio audio;
     bool ownedWheel=false,previousCustom[WeaponCatalog::limit]{},keyLatch=false;
+    bool prevNext=false,prevBack=false,prevPage=false,prevSight=false,prevSensor=false;
+    int optic[iw5::size]{};
+    bool sensor[iw5::size]{};
+    void attachments(int id,bool change,bool pulse,bool zoom);
     int selectedTool=0;
     int customKeys[WeaponCatalog::limit]{};
     WeaponCatalog catalog;
@@ -34,6 +39,7 @@ class Controls {
     bool upgradeStick=false;
     ULONGLONG lastTime=0, lastRead=0, lastAck=0;
     float lastPitch=0, remainderX=0,remainderY=0;
+    HWND inputWindow=nullptr;
     void setKey(unsigned code,bool on);
     ULONGLONG sandboxSent=0;
     tracking::ArenaInput arenaInput{};
@@ -56,6 +62,6 @@ public:
     Settings settings;
     // Auto, forced gameplay (mouse fallback), forced screen.
     int mode=0;
-    void step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect, EyeView& out,bool floatingSpawn=false);
+    void step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect, EyeView& out,bool floatingSpawn=false,bool desktop=true);
     void suspend();
 };

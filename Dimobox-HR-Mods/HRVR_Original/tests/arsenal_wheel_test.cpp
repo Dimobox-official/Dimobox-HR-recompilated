@@ -85,6 +85,23 @@ int main(int argc,char** argv) {
     info.catalog=&catalog; info.selectedId=14;info.hl2Weapon=1;info.highlighted=14;
     auto custom=frame();
     info.highlighted=15; assert(custom!=frame());
+    iw5::ready=true;
+    for(int page=1;page<=3;++page){
+        const int first=iw5::start(page),count=iw5::amount(page);
+        info.arsenalPage=page;
+        for(int i=0;i<count;++i){
+            info.highlighted=first+i;
+            assert(iw5::page(info.highlighted)==page);
+            auto pixels=frame();
+            for(int j=0;j<count;++j){
+                float angle=6.28318530718f*j/count;
+                int x=int(W*.5f+.551f*scale*std::sin(angle));
+                int y=int(H*.5f-.551f*scale*std::cos(angle));
+                assert(((pixels[y*W+x]>>16 & 255)>200)==(i==j));
+            }
+        }
+    }
+    info.arsenalPage=0;iw5::ready=false;
     info.catalog=nullptr;info.selectedId=0;info.hl2Weapon=3;info.highlighted=13;
     f.eye[0].p[0]=-.032f;f.eye[1].p[0]=.032f;
     info.english=true;
@@ -105,6 +122,19 @@ int main(int argc,char** argv) {
     assert(normal!=loading && normal!=empty);
     info.flat=false;
     assert(frame(3)!=normal);
+    info.catalog=&catalog;info.selectedId=56;info.hl2Weapon=3;
+    auto noSensor=frame();
+    info.sensor=true;auto scanning=frame();assert(scanning!=noSensor);
+    info.radarCount=1;info.radar[0]=201*150+120;assert(scanning!=frame());
+    info.sensor=false;info.radarCount=0;info.catalog=nullptr;info.selectedId=0;
+    info.manualLoad=true;info.hl2Weapon=1;info.ammo=0;
+    auto eject=frame();
+    info.loadPhase=1;
+    auto grab=frame();assert(eject!=grab);
+    info.spare=true;auto insert=frame();assert(insert!=grab);
+    info.spare=false;info.ammo=18;info.loadPhase=2;
+    auto cycle=frame();info.loadPhase=0;assert(cycle!=frame());
+    info.manualLoad=false;
     info.hl2Weapon=9;
     auto melee=frame();
     info.reserve=0;info.ammo=0;

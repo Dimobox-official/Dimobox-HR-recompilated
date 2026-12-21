@@ -168,10 +168,14 @@ internal static partial class Setup
         }
         public void Import()
         {
-            string hl=null,gm=null;
+            string hl=null,gm=null,vr=null,mw=null;
             foreach(string path in CommonFolders()) {
+                var iw=Path.Combine(path,"Call of Duty Modern Warfare 3");
+                if(mw==null && Directory.Exists(Path.Combine(iw,"zone")) && File.Exists(Path.Combine(iw,@"main\iw_06.iwd")))mw=iw;
                 var h=Path.Combine(path,@"Half-Life 2\hl2");
                 var g=Path.Combine(path,"GarrysMod");
+                var v=Path.Combine(path,@"Half-Life 2 VR\hlvr");
+                if(vr==null && File.Exists(Path.Combine(v,@"models\weapons\vr_pistol.mdl")))vr=v;
                 if(hl==null && File.Exists(Path.Combine(h,"hl2_misc_dir.vpk")))hl=h;
                 if(gm==null && Directory.Exists(Path.Combine(g,@"garrysmod\maps")))gm=g;
             }
@@ -189,7 +193,22 @@ internal static partial class Setup
             string tools=Path.Combine(Root,"pc_arch_dimobox_gmtools.bin");
             bool needTools=gm!=null && !File.Exists(tools);
             bool needModels=gm!=null && !File.Exists(models);
-            if(needHL || needModels || needTools || missing.Count!=0)Unpack();
+            var rigs=Path.Combine(Game,"dimobox_hlvr2.dat");
+            bool needVR=vr!=null && !File.Exists(rigs);
+            var sounds=Path.Combine(Game,"dimobox_hlvr_audio1.dat");
+            bool needSounds=vr!=null && !File.Exists(sounds);
+            var iwCache=Path.Combine(Game,"dimobox_iw51.dat");
+            bool needIW=mw!=null && !File.Exists(iwCache);
+            if(needIW || needHL || needModels || needTools || needVR || needSounds || missing.Count!=0)Unpack();
+            if(needIW) Make("MW3 • арсенал для VR и ПК",iwCache,delegate(string output){
+                Run("iw5-converter.exe",mw,output);
+            });
+            if(needSounds) Make("Half-Life 2 VR • звуки взаимодействий",sounds,delegate(string output){
+                Run(@"hl2\converter.exe","--vr-audio",vr,output);
+            });
+            if(needVR) Make("Half-Life 2 VR • оружие и магазины",rigs,delegate(string output){
+                Run(@"hl2\converter.exe","--vr",vr,output);
+            });
             if(needTools) Make("Garry’s Mod • физган и тулган",tools,delegate(string output){
                 Run("node.exe",@"HRMOD_port\pc\tools\source_models.mjs",Path.Combine(gm,"sourceengine"),
                     Path.Combine(gm,"garrysmod"),output,"--tools");

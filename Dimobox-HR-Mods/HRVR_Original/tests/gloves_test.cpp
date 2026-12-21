@@ -99,6 +99,12 @@ int main(int argc,char** argv) {
     };
     Pixels clear=render();
     check(std::count(clear.begin(),clear.end(),clear[0])==W*H,"tracking loss leaves background untouched");
+    info.totalXp=1850;info.kills=13;info.xpGain=250;info.xpAge=.2f;
+    auto gained=render();
+    check(changed(gained,clear)>3000 && changed(gained,render(1))>750,"stereo XP and kills");
+    if(save)bitmap(gained,"build/gloves-progress.bmp");
+    info.xpAge=2;check(changed(gained,render())>500,"gain expires");
+    info.totalXp=-1;
     info.achievementAge=1.f;info.achievementIndex=19518898;info.achievementStars=2;
     auto notice=render();
     check(changed(notice,clear)>5000,"achievement shown independently of hand tracking");
@@ -158,10 +164,18 @@ int main(int argc,char** argv) {
     // Look down towards the right hip. A shoulder holster is behind us.
     auto oldEye=f.eye[0];
     f.eye[0].q[0]=-.70710678f;f.eye[0].q[3]=.70710678f;
+    auto oldHead=f.head;
+    f.head.q[0]=f.eye[0].q[0]=-.60876143f;f.head.q[3]=f.eye[0].q[3]=.79335334f;
     auto waist=render();
+    info.body=true;auto legs=render();
+    check(changed(legs,waist)>1500,"boots and worn equipment");
+    info.walk=.95f;info.stride=1.5f;info.walkZ=.9f;
+    check(changed(legs,render())>250,"animated leg pose");
+    if(save)bitmap(legs,"build/gloves-body.bmp");
+    info.body=false;
     info.nearSlot[1]=1;
     check(changed(waist,render())>200,"holster cue");
-    f.eye[0]=oldEye;
+    f.head=oldHead;f.eye[0]=oldEye;
     // Both eyes see the same wheel in room space. Centre it over a normally
     // held controller, with its closed fingers below the readable part.
     f.hand[0].grip.ok=false;

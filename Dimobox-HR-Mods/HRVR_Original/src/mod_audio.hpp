@@ -3,6 +3,8 @@
 #include <mmsystem.h>
 #include "archive.h"
 #include <cstring>
+#include <fstream>
+#include "weapon_catalog.hpp"
 namespace mods {
 inline constexpr const char* names[]={"","pistol","357","smg1","ar2","shotgun","crossbow","rpg","grenade",
                                      "crowbar","physcannon","bugbait","stunstick","slam"};
@@ -13,7 +15,11 @@ class Audio {
         bool load(const Archives& arch,const std::string& path){
             int fd;uint64_t at,len;
             std::vector<uint8_t> v;
-            if(!arch.locate(path,fd,at,len)||len<44||len>8*1024*1024||!arch.read(path,v)||v.size()!=len||
+            if(!arch.locate(path,fd,at,len)||len<44||len>8*1024*1024||!arch.read(path,v)||v.size()!=len)return false;
+            return decode(v);
+        }
+        bool decode(const std::vector<uint8_t>& v){
+            if(v.size()<44||
                memcmp(v.data(),"RIFF",4)||memcmp(v.data()+8,"WAVE",4))return false;
             for(size_t p=12;p+8<=v.size();){
                 unsigned size=0;memcpy(&size,&v[p+4],4);
@@ -29,7 +35,7 @@ class Audio {
             }
             return false;
         }
-    } clips[14][2];
+    } clips[14][2],effects[8][7],iw[iw5::size][4];
     struct Voice {
         HWAVEOUT out{};WAVEHDR hdr{};WAVEFORMATEX fmt{};
         ~Voice(){if(out){ waveOutReset(out);waveOutUnprepareHeader(out,&hdr,sizeof hdr);waveOutClose(out); }}
@@ -46,6 +52,37 @@ class Audio {
         }
     } voices[8];
 public:
+    enum Cue {Eject,Grab,Insert,Pull,Release,Drop,Empty};
+    bool mwPlay(int id,int event){
+        if(!iw5::valid(id)||!iw5::ready||event<0||event>=4)return false;
+        auto& clip=iw[id-iw5::first][event];
+        if(clip.data.empty()&&!clip.decode(iw5::items[id-iw5::first].audio[event]))return false;
+        for(auto& voice:voices)if(voice.play(clip))return true;
+        return false;
+    }
+    int loadVR(const char* path="dimobox_hlvr_audio1.dat"){
+        std::ifstream f(path,std::ios::binary);
+        char magic[4];uint32_t count=0;
+        if(!f.read(magic,4)||memcmp(magic,"HRS1",4)||!f.read((char*)&count,4)||count>49)return 0;
+        Clip local[8][7];
+        for(unsigned i=0;i<count;i++){
+            uint32_t h[3];
+            if(!f.read((char*)h,12)||!h[0]||h[0]>7||h[1]>6||h[2]<44||h[2]>(1u<<20))return 0;
+            auto& dst=local[h[0]][h[1]];
+            std::vector<uint8_t> v(h[2]);
+            if(!dst.data.empty()||!f.read((char*)v.data(),h[2])||!dst.decode(v))return 0;
+        }
+        if(f.peek()!=std::char_traits<char>::eof())return 0;
+        for(int i=1;i<=7;++i)for(int j=0;j<7;++j)effects[i][j]=std::move(local[i][j]);
+        return int(count);
+    }
+    bool cue(int id,Cue event){
+        if(id<=0||id>7)return false;
+        auto& clip=effects[id][event].data.empty()?effects[1][event]:effects[id][event];
+        if(clip.data.empty())return false;
+        for(auto& voice:voices)if(voice.play(clip))return true;
+        return false;
+    }
     int load(){
         Archives arch;int count=0;
         if(!arch.mountExtra("pc_arch_hl2view.bin"))return 0;

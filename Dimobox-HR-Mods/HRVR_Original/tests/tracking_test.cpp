@@ -4,6 +4,12 @@
 using namespace tracking;
 bool near(float a,float b) {return std::abs(a-b)<.0001f;}
 int main() {
+    // Awake -> headset asleep -> Link regains focus before the game window.
+    for(int bits=0;bits<8;bits++){
+        auto input=InputFocus::frame(bits&1,bits&2,bits&4);
+        assert(input.tracked==((bits&3)==3));
+        assert(input.desktop==(bits==7));
+    }
     VrFrame f;
     f.head.ok=true;
     f.head.p[1]=1.7f;

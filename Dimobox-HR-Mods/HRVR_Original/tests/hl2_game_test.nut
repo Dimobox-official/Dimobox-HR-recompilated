@@ -11,7 +11,7 @@ local prop = {
     ApplyDamage=function(d,impulse,apply){assert(d.owner==4);hits++;type=d.type;}
 };
 ::EObjectType <- {TYPE_DESTRUCTABLE=1,TYPE_AGENT=2};
-::EPhysicsLayer <- {All_Visibility=9,All_LevelGeometryAndCreatures=2,EPL_LevelStaticObstacles=4};
+::EPhysicsLayer <- {EPL_Character=1024,All_Visibility=9,All_LevelGeometryAndCreatures=2,EPL_LevelStaticObstacles=4};
 ::EDamageType <- {IMPACT_PIERCING=1,ELECTRICITY=2,IMPACT_MELEE=3};
 ::EForceType <- {POINT=0};
 ::CEntity = {
@@ -187,7 +187,7 @@ ep.EP1=3; tick(1); assert(xr.ammo+h.reserve==3);
 user.SetFireDisablingFlag(true,1);
 tick(1,1,0.5); assert(ep.EP1==3 && user.qm_DisabledFire==(h.flag | 1));
 assert(!tick(0) && user.qm_DisabledFire==1 && entity.visible);
-assert(!tick(14) && !tick(3,8) && h.index==0);
+assert(!tick(14) && !tick(3,16) && h.index==0);
 user.SetFireDisablingFlag(false,1);
 tick(1); user.qm_UsingStationaryGun=true;
 assert(!tick(1,1) && entity.visible && user.AllowFire());
@@ -274,6 +274,96 @@ assert(fresh.hl2Game(world,pc,data,timer.now+0.02));
 assert(!fresh.hl2.warned && actor.bullets==start+3 && ep.EP1==92);
 assert(fresh.hl2.magazines[14]==9 && h.magazines[14]==10);
 fresh.hl2Stop(world);
+local oldTrace=::QPhysic.Trace;
+::QPhysic.Trace=function(x,y,z,a,b,c,mask,flag) : (prop) {
+    return {Hit=(mask&1024)!=0 && b-y>0.35,point=prop.center,oid=12,entity=prop};
+};
+prop.IsOfType=function(t){return t==2;};
+prop.HasTag <- function(tag){return tag=="enemy";};
+prop.IsDying <- function(){return false;};
+local strikes=prop.hits;
+hand.dir=::Vector(0,0,1);hand.up <- ::Vector(0,-1,0);data.aim <- ::Vector(0,1,0);
+tick(9,0,1.0);tick(9,1);
+assert(prop.hits==strikes+1 && prop.type==EDamageType.IMPACT_MELEE);
+tick(12,0,1.0);tick(12,1);
+assert(prop.hits==strikes+2 && prop.type==EDamageType.ELECTRICITY);
+// Close contact. The shaft starts inside a robot so only the trace
+// coming from the camera can detect the face of the hitbox.
+local collision={wall=false};
+::QPhysic.Trace=function(x,y,z,a,b,c,mask,flag) : (prop,collision) {
+    if(mask==9)return {Hit=y<0.01 && b>0.17,oid=collision.wall ? -1 : 12};
+    return {Hit=(mask&1024)!=0 && y<0.01 && b>0.17,point=::Vector(a,0.18,c),oid=12,entity=prop};
+};
+foreach(key in [9,12]){
+    tick(key,0,1.0);
+    local initial=prop.hits;
+    hand.pos.X+=0.026;tick(key);
+    assert(prop.hits==initial+1 && prop.type==(key==9?EDamageType.IMPACT_MELEE:EDamageType.ELECTRICITY));
+    hand.pos.X+=0.026;tick(key);
+    assert(prop.hits==initial+1);
+    collision.wall=true;tick(key,0,1.0);
+    hand.pos.X-=0.026;tick(key);
+    assert(prop.hits==initial+1);
+    collision.wall=false;
+}
+strikes=prop.hits-2;
+prop.HasTag=function(t){return false;};
+tick(12,1,1.0);
+assert(prop.hits==strikes+2);
+::QPhysic.Trace=oldTrace;
+// B, back-pocket pickup, seating and cycling are separate from trigger.
+ep.EP1=60;
+tick(1,8,2.0);
+tick(1,152);
+assert(h.phases[1]==1 && xr.ammo==0 && h.reserve==60);
+tick(1,8,3.0);tick(1,9);
+assert(ep.EP1==60 && h.reload<0);
+tick(1,40);
+assert(h.phases[1]==2 && xr.ammo==18 && h.reserve==42);
+tick(1,9);assert(ep.EP1==60);
+tick(1,200);tick(1,9);assert(ep.EP1==59 && xr.ammo==17);
+tick(5,8,2.0);h.magazines[5]=0;
+tick(5,40);tick(5,40);assert(xr.ammo==1 && h.phases[5]==2);
+tick(5,168);assert(xr.ammo==2);
+tick(5,72);tick(5,9);assert(h.phases[5]==2 && xr.ammo==1);
+tick(5,8,2.0);tick(5,9);assert(xr.ammo==1 && ep.EP1==58);
+tick(5,200);assert(h.phases[5]==0);
+foreach (w in [2,3,4,6,7]) {
+    tick(w,8,2.0);
+    if(w<=4)tick(w,24+(128-h.token));
+    else h.magazines[w]=0;
+    ep.EP1=ep.EP2=2;
+    tick(w,40+(128-h.token));
+    assert(xr.ammo==(w>=6 ? 1 : 2) && h.phases[w]==(w<=3 ? 2 : 0));
+    if(w<=3) tick(w,72+(128-h.token));
+    assert(h.phases[w]==0 && ep.EP1==2 && ep.EP2==2);
+}
+tick(2,8,2.0);
+tick(2,24+(128-h.token));assert(h.phases[2]==1 && xr.ammo==0);
+tick(2,72+(128-h.token));assert(h.phases[2]==0 && xr.ammo==0 && ep.EP1==2);
+// Offhand trigger (2) must survive the VR manual-reload bit (8).
+ep.EP1=ep.EP2=80;
+foreach (w in [3,4,5]) {
+    local count=xr.shots, projectiles=actor.projectiles.len(), bullets=actor.bullets;
+    h.magazines[w]=4;
+    tick(w,8,2.0);tick(w,10,0.2);tick(w,10,1.5);
+    assert(xr.shots==count+1);
+    if(w==5)assert(actor.bullets==bullets+12 && xr.ammo==2 && h.phases[5]==2);
+    else assert(actor.projectiles.len()==projectiles+1 && actor.projectiles.top().qm_Template.SplashDamage==(w==3?90:55));
+}
+::print("VR secondary fire passed, SMG, AR2 and shotgun, one attack per press\n");
+ep.EP1=800;
+for(local i=32;i<57;i++){
+    local src=xr.profileFor(i), previous=xr.shots;
+    tick(i,8,2.0);tick(i,9);assert(xr.shots==previous+1);
+    tick(i,8);tick(i,24+(128-h.token));assert(h.phases[i]==1);
+    tick(i,40+(128-h.token));assert(h.phases[i]==2 && xr.ammo==src.cap);
+    tick(i,72+(128-h.token));assert(h.phases[i]==0);
+}
+assert(actor.projectiles.top().kind=="grenade");
+::print("IW5 shot, detach, insert, cycle and M203 passed\n");
+::print("Manual VR reload passed, shared pools, cycle, shell and duplicate suppression\n");
+xr.hl2Stop(world);
 ::QFileWriter=originalWriter;
 ::CEntity=originalEntity;
 ::print("HL2 arsenal passed, 13 weapons, EP, reload, VR swings, gravity, 6 local mods and F8\n");

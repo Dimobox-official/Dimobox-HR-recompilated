@@ -8,6 +8,7 @@ public:
     Hero();
     ~Hero();
     bool init(ID3D11Device* device,const char* dir);
+    bool hasLegs() const;
     void draw(ID3D11DeviceContext*,const VrFrame&,int side,const GloveInfo&,bool srgb);
 private:
     struct State;

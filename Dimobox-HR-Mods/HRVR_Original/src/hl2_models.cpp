@@ -1,6 +1,8 @@
 // GPU version of HRMOD_port's local_view.inc HVM1/HVA1 path.
 // Uses the player's existing view pack. No Valve assets are embedded here.
 #include "hl2_models.hpp"
+#include "hero.hpp"
+#include "motion.hpp"
 #include "archive.h"
 #include "dds.h"
 #include "tracking.hpp"
@@ -12,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -99,13 +102,58 @@ struct Clip {
 };
 struct Part {
     ComPtr<ID3D11ShaderResourceView> map;
-    UINT first=0,vertices=0;
+    UINT first=0,vertices=0,kind=0;
+};
+struct JointPose {
+    Vec delta{};
+    float q[4]={0,0,0,1};
+    Vec rotate(Vec p)const{
+        VrPose v{};std::memcpy(v.q,q,sizeof q);
+        return tracking::rotate(v,p);
+    }
+};
+static_assert(sizeof(JointPose)==28);
+struct Track {
+    float fps=0;
+    std::vector<std::array<JointPose,3>> frame;
+    float duration()const{return frame.size()>1?(frame.size()-1)/fps:0;}
+    bool load(std::ifstream& f){
+        unsigned n=0;if(!f.read((char*)&n,4)||n>256||!f.read((char*)&fps,4))return false;
+        if(!n)return true;
+        if(!(fps>=1 && fps<=240))return false;
+        frame.resize(n);
+        if(!f.read((char*)frame.data(),sizeof(frame[0])*n))return false;
+        for(auto& row:frame)for(auto& part:row){
+            auto& d=part.delta;
+            if(!(std::abs(d.x)<3 && std::abs(d.y)<3 && std::abs(d.z)<3))return false;
+            float norm=0;for(float x:part.q)norm+=x*x;
+            if(!(norm>.99f && norm<1.01f))return false;
+        }
+        return true;
+    }
+    JointPose get(float progress,int part=0,float strength=1)const{
+        if(frame.empty())return {};
+        float pos=std::clamp(progress,0.f,1.f)*(frame.size()-1);
+        auto& a=frame[size_t(pos)][part];auto& b=frame[std::min(size_t(pos)+1,frame.size()-1)][part];
+        float f=pos-int(pos),dot=0,norm=0;
+        for(int i=0;i<4;i++)dot+=a.q[i]*b.q[i];
+        JointPose result;result.delta=(a.delta*(1-f)+b.delta*f)*strength;
+        for(int i=0;i<4;i++){
+            float v=a.q[i]*(1-f)+b.q[i]*(dot<0?-f:f);
+            result.q[i]=v*strength+(i==3?(a.q[3]<0?-1.f:1.f)*(1-strength):0);
+            norm+=result.q[i]*result.q[i];
+        }
+        if(norm<1.e-6f)return {};
+        for(float& x:result.q)x/=std::sqrt(norm);
+        return result;
+    }
 };
 struct Gun {
     ComPtr<ID3D11Buffer> vertices;
     std::vector<Part> parts;
     unsigned bones=0;
     Clip idle,fire,reload,draw;
+    Track motion[7]; // fire, sprint, tactical/empty reload, raise, sprint in/out
 };
 struct Transform {
     Vec x;float linear;
@@ -204,6 +252,66 @@ bool load(ID3D11Device* device,const Archives& a,Gun& gun,const Profile& spec,
     return SUCCEEDED(device->CreateBuffer(&b,&data,&gun.vertices));
 }
 
+// Each local VR weapon is a bounded group of rigid parts. Keep VTF BC1/3
+// blocks compressed on the GPU and share the same maps with the spare item.
+bool rigMesh(ID3D11Device* device,Reader& in,Gun& gun,VrGunRig& rig,int id) {
+    for(Vec* p:{&rig.tip,&rig.port,&rig.slide,&rig.front}){
+        if(!in.read(*p) || !(std::abs(p->x)<2 && std::abs(p->y)<2 && std::abs(p->z)<2))return false;
+    }
+    unsigned nt=0,np=0,mask=0;
+    if(!in.read(nt)||!nt||nt>24||!in.read(np)||!np||np>96)return false;
+    std::vector<ComPtr<ID3D11ShaderResourceView>> maps(nt);
+    for(auto& map:maps) {
+        D3D11_TEXTURE2D_DESC d{};
+        unsigned fmt;
+        if(!in.read(d.Width)||!in.read(d.Height)||!in.read(fmt)||!d.Width||!d.Height||
+           d.Width>4096||d.Height>4096||d.Width%4||d.Height%4)return false;
+        switch(fmt){
+            case 0:d.Format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;break;
+            case 12:d.Format=DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;break;
+            case 13:d.Format=DXGI_FORMAT_BC1_UNORM_SRGB;break;
+            case 15:d.Format=DXGI_FORMAT_BC3_UNORM_SRGB;break;
+            default:return false;
+        }
+        UINT pitch=fmt<13?d.Width*4:d.Width*(fmt==13?2:4);
+        auto pixels=in.take(pitch*(fmt<13?d.Height:d.Height/4));
+        if(!pixels)return false;
+        d.MipLevels=d.ArraySize=d.SampleDesc.Count=1;
+        d.BindFlags=D3D11_BIND_SHADER_RESOURCE;d.Usage=D3D11_USAGE_IMMUTABLE;
+        D3D11_SUBRESOURCE_DATA init{pixels,pitch,0};
+        ComPtr<ID3D11Texture2D> texture;
+        if(FAILED(device->CreateTexture2D(&d,&init,&texture)) ||
+           FAILED(device->CreateShaderResourceView(texture.Get(),nullptr,&map)))return false;
+    }
+    std::vector<Vertex> vertices;
+    for(unsigned i=0;i<np;i++){
+        Part part;
+        unsigned map;
+        if(!in.read(part.kind)||part.kind>(id==12?11u:6u)||!in.read(map)||map>=nt||!in.read(part.vertices)||
+           !part.vertices||part.vertices%3||part.vertices>maxVerts-vertices.size())return false;
+        mask|=1u<<part.kind;
+        part.first=UINT(vertices.size());part.map=maps[map];
+        for(unsigned j=0;j<part.vertices;j++){
+            Vertex v{};
+            if(!in.read(v.skin.p)||!in.read(v.skin.n)||!in.read(v.uv))return false;
+            for(float x:v.skin.p)if(!(std::abs(x)<3))return false;
+            for(float x:v.skin.n)if(!(std::abs(x)<2))return false;
+            for(float x:v.uv)if(!(std::abs(x)<10000))return false;
+            v.skin.joint[3]=255;
+            v.skin.weight[0]=1;
+            vertices.push_back(v);
+        }
+        gun.parts.push_back(part);
+    }
+    if(!in.done() || (id==12?mask!=0xf80:!(mask&1)) || (id<=7 && !(mask&8)) ||
+       ((id==1 || id==3 || id==5) && !(mask&4)))return false;
+    D3D11_BUFFER_DESC b{};b.ByteWidth=UINT(sizeof(Vertex)*vertices.size());
+    b.Usage=D3D11_USAGE_IMMUTABLE;b.BindFlags=D3D11_BIND_VERTEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA data{vertices.data(),0,0};
+    rig.ready=SUCCEEDED(device->CreateBuffer(&b,&data,&gun.vertices));
+    return rig.ready;
+}
+
 bool loadTool(ID3D11Device* device,const Archives& a,Gun& gun,int id){
     Reader in; unsigned parts=0;
     const char* path=id==1?"data/dimobox/gmod/phys.dms":"data/dimobox/gmod/tool.dms";
@@ -289,6 +397,7 @@ struct Varying {
     float3 normal : TEXCOORD0;
     float3 q : TEXCOORD1;
     float2 uv : TEXCOORD2;
+    nointerpolation uint rig : TEXCOORD3;
 };
 float4 project(float3 q) {
     float d=dot(q,forward);
@@ -301,7 +410,7 @@ Varying vs(float3 vertexPos:POSITION,float3 n:NORMAL,uint4 j:BLENDINDICES,float3
     Varying o;
     o.q=origin-eye+X*p.x+Y*p.y+Z*p.z;
     o.clip=project(o.q);
-    o.uv=uv;
+    o.uv=uv;o.rig=j.w;
     o.normal=X*norm.x+Y*norm.y+Z*norm.z;
     return o;
 }
@@ -309,15 +418,18 @@ Texture2D base:register(t0);
 SamplerState detail:register(s0);
 float3 flashColor() {return lerp(float3(1,.44,.11),float3(.27,.75,1),blue);}
 float3 encode(float3 rgb) {return isLinear>.5 ? rgb : pow(saturate(rgb),1.0/2.2);}
+Texture2D<float4> roomLight:register(t7);
 float4 ps(Varying i):SV_Target {
     float4 paint=base.Sample(detail,i.uv);
-    clip(paint.a-.5);
+    if(i.rig!=255)clip(paint.a-.5);
     float3 n=normalize(i.normal);
     float3 view=normalize(-i.q);
     float3 light=normalize(float3(-.31,.86,.48));
     float facing=saturate(dot(view,n)), nl=saturate(dot(n,light));
     float gloss=pow(saturate(dot(n,normalize(light+view))),27);
     float3 rgb=paint.rgb*(.62+.77*nl+.43*facing)+.065*gloss+.022*pow(1-facing,3);
+        float4 roomTint=roomLight.Load(int3(0,0,0));
+        if(roomTint.a>.5)rgb*=roomTint.rgb;
     float3 toFlash=tip-eye-i.q;
     rgb+=paint.rgb*flashColor()*heat*(1.9/(1+32*dot(toFlash,toFlash)));
     return float4(encode(rgb),1);
@@ -328,7 +440,7 @@ Varying fxVS(uint id : SV_VertexID) {
     o.q=tip-eye+(right*uv.x+up*uv.y)*size;
     o.clip=project(o.q);
     o.uv=uv;
-    o.normal=0;
+    o.normal=0;o.rig=0;
     return o;
 }
 float4 fxPS(Varying i):SV_Target {
@@ -351,7 +463,7 @@ bool compile(const char* name,const char* profile,ComPtr<ID3DBlob>& code) {
 } // namespace
 
 struct Hl2Models::State {
-    Gun guns[count+1],tools[2];
+    Gun guns[count+1],tools[2],vr[12],iw[iw5::size],fittings;
     ComPtr<ID3D11VertexShader> vs,flashVS;
     ComPtr<ID3D11PixelShader> ps,flashPS;
     ComPtr<ID3D11InputLayout> layout;
@@ -365,14 +477,15 @@ struct Hl2Models::State {
     uint64_t last=0;
     float lagX=0,lagY=0,lastYaw=0,lastPitch=0,phase=0,speed=0,drawAge=0;
     void update(const GloveInfo& info,uint64_t now) {
-        bool change=previousId!=info.hl2Weapon || now<last || now-last>500;
+        const int selected=info.selectedId?info.selectedId:info.hl2Weapon;
+        bool change=previousId!=selected || now<last || now-last>500;
         float dt=change?0:float(now-last)*.001f;
         last=now;
         if(change) {
             // Suppress a delayed deploy animation when re-entering the game.
-            drawAge=previousId && previousId!=info.hl2Weapon?0:10;
+            drawAge=previousId && previousId!=selected?0:10;
             tracking=false;
-            previousId=info.hl2Weapon;
+            previousId=selected;
             lagX=lagY=phase=speed=0;
         }
         drawAge+=dt;
@@ -395,6 +508,7 @@ Hl2Models::~Hl2Models()=default;
 
 bool Hl2Models::init(ID3D11Device* device,const char* dir) {
     state_.reset();
+    for(auto& rig:vrRigs)rig={};
     if(!device || !dir) return false;
     Archives a;
     bool arsenal=a.mountExtra(std::string(dir)+"/pc_arch_hl2view.bin");
@@ -454,6 +568,70 @@ bool Hl2Models::init(ID3D11Device* device,const char* dir) {
        FAILED(device->CreateDepthStencilState(&depth,&s->readOnly))) return false;
     vrLog("HL2: %d/13 local HVM1 models with HVA1 motion",loaded);
     state_=std::move(s);
+    iw5::ready=loadIW5(device,dir);
+    return true;
+}
+bool Hl2Models::loadIW5(ID3D11Device* device,const char* dir){
+    if(!state_||!device)return false;
+    std::ifstream input(std::string(dir)+"/dimobox_iw51.dat",std::ios::binary);
+    char magic[4];unsigned count=0;
+    if(!input.read(magic,4)||std::memcmp(magic,"IW53",4)||
+       !input.read((char*)&count,4)||count!=iw5::size)return false;
+    unsigned bytes=0;
+    if(!input.read((char*)&bytes,4)||!bytes||bytes>(12u<<20))return false;
+    Reader extra;extra.bytes.resize(bytes);VrGunRig mount{};
+    if(!input.read((char*)extra.bytes.data(),bytes)||!rigMesh(device,extra,state_->fittings,mount,12))return false;
+    for(unsigned i=0;i<count;i++){
+        auto& item=iw5::items[i];
+        char tag[8]{};unsigned model=0,cap=0,n=0;
+        float events[4];
+        if(!input.read(tag,8)||tag[7]||item.tag!=std::wstring(tag,tag+std::strlen(tag))||
+           !input.read((char*)&model,4)||model!=item.model||
+           !input.read((char*)&cap,4)||cap!=item.capacity||
+           !input.read((char*)events,16)||!(events[0]>.1f && events[0]<10.f &&
+            0<events[1] && events[1]<events[2] && events[2]<events[3] && events[3]<1) ||
+           !input.read((char*)rails[i],sizeof(rails[i]))||
+           !input.read((char*)&n,4)||!n||n>16777216)return false;
+        for(auto point:rails[i])if(!(std::abs(point.x)<1 && std::abs(point.y)<1 && std::abs(point.z)<1))return false;
+        Reader in;in.bytes.resize(n);
+        if(!input.read((char*)in.bytes.data(),n) ||
+           !rigMesh(device,in,state_->iw[i],mwRigs[i],model))return false;
+        for(int j=0;j<3;j++)item.mark[j]=events[j+1];
+        for(auto& wav:item.audio){
+            if(!input.read((char*)&n,4)||n<44||n>1048576)return false;
+            wav.resize(n);
+            if(!input.read((char*)wav.data(),n))return false;
+        }
+        for(auto& clip:state_->iw[i].motion)if(!clip.load(input))return false;
+    }
+    if(input.peek()!=std::char_traits<char>::eof())return false;
+    vrLog("IW5: %u viewmodels, physical magazines, slides and local sound banks",count);
+    return true;
+}
+bool Hl2Models::loadRigs(ID3D11Device* device,const char* dir) {
+    if(!state_ || !device)return false;
+    std::ifstream file(std::string(dir)+"/dimobox_hlvr2.dat",std::ios::binary);
+    if(!file)file.open(std::string(dir)+"/dimobox_hlvr1.dat",std::ios::binary);
+    char tag[4];
+    if(!file.read(tag,4)||std::memcmp(tag,"HRV1",4))return false;
+    Gun guns[12];
+    VrGunRig rigs[12];
+    for(int id=1;id<=11;id++){
+        uint32_t n=0;
+        if(!file.read(reinterpret_cast<char*>(&n),4)||n<56||n>(64u<<20))return false;
+        Reader in;
+        in.bytes.resize(n);
+        if(!file.read(reinterpret_cast<char*>(in.bytes.data()),n)||!rigMesh(device,in,guns[id],rigs[id],id)){
+            vrLog("HLVR: rejected rig %d, using standard pack",id);
+            return false;
+        }
+    }
+    if(file.peek()!=std::char_traits<char>::eof())return false;
+    for(int i=1;i<=11;i++){
+        state_->vr[i]=std::move(guns[i]);
+        vrRigs[i]=rigs[i];
+    }
+    vrLog("HLVR: 11 tracked models and 7 loading systems ready");
     return true;
 }
 bool Hl2Models::hasTool(int id) const {
@@ -469,20 +647,23 @@ float Hl2Models::muzzle(int id) {
 }
 tracking::Vec Hl2Models::laserOffset(int id) {
     if(id<1 || id>count || melee(id))return {};
+    if(id<=11 && vrRigs[id].ready)return vrRigs[id].tip;
     const auto& p=profile[id];
     const auto tip=p.tip-p.grip;
     if(tip.y>=-.01f)return {}; // throwable or hand-held charge
     return {-tip.x*p.scale,tip.z*p.scale,tip.y*p.scale};
 }
 
-void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& info,bool srgb) {
+void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& info,bool srgb,Hero* flatHands) {
     const bool tool=info.flat && hasTool(info.sandboxTool);
     const int id=tool?0:info.hl2Weapon;
     if(!ctx || (!tool && !has(id)) || info.terminal || unsigned(info.mainHand)>1) return;
     const auto& hand=f.hand[info.mainHand];
     if(!info.flat && !hand.grip.ok) return;
     auto& s=*state_;
-    auto& gun=tool?s.tools[info.sandboxTool-1]:s.guns[id];
+    const bool mw=!tool && iw5::ready && iw5::valid(info.selectedId) && s.iw[info.selectedId-iw5::first].vertices;
+    const bool rig=mw || (!info.flat && id>=1 && id<=11 && s.vr[id].vertices);
+    auto& gun=mw?s.iw[info.selectedId-iw5::first]:tool?s.tools[info.sandboxTool-1]:rig?s.vr[id]:s.guns[id];
     auto& spec=profile[id];
     uint64_t now=info.hudTimeMs?info.hudTimeMs:GetTickCount64();
     s.update(info,now);
@@ -500,7 +681,8 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
         action=&gun.draw;
         frame=s.drawAge*action->fps;
     }
-    sample(*action,gun.bones,frame,spec.root,info.flat,s.pose.data());
+    if(rig)s.pose[0]=Bone{{{1,0,0,0},{0,1,0,0},{0,0,1,0}}};
+    else sample(*action,gun.bones,frame,spec.root,info.flat,s.pose.data());
     // The PC animation parks the remote in a second, off-screen hand.
     // Its rigid triangles all use bone 44. Collapse them in VR so the
     // remote does not float beside the player's independently tracked hand.
@@ -510,13 +692,52 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
     Transform t{};
     t.linear=srgb?1.f:0.f;
     t.blue=id==4?1.f:0.f;
-    t.heat=(id<=5||id==7)&&action==&gun.fire?std::max(0.f,1.f-age/.069f):0.f;
+    t.heat=(id<=5||id==7)&&(rig||action==&gun.fire)?std::max(0.f,1.f-age/.069f):0.f;
     t.size=id==5||id==7?.126f:.081f;
-    const auto tip=apply(s.pose[spec.root],spec.tip);
+    const auto tip=rig?weaponRig(id,info.selectedId).tip:apply(s.pose[spec.root],spec.tip);
+    const Track* reloadTrack=nullptr;
+    auto transformPoint=[](const Transform& m,Vec p){return m.x*p.x+m.y*p.y+m.z*p.z;};
+    auto animate=[&](Transform& m,const JointPose& pose,Vec pivot=Vec{}){
+        Transform orig=m;
+        m.x=transformPoint(orig,pose.rotate({1,0,0}));
+        m.y=transformPoint(orig,pose.rotate({0,1,0}));
+        m.z=transformPoint(orig,pose.rotate({0,0,1}));
+        m.origin=orig.origin+transformPoint(orig,pose.delta+pivot)-transformPoint(m,pivot);
+    };
     if(tool) {
         t.flat=1.f;t.heat=0;
         t.x={1,0,0};t.y={0,0,-1};t.z={0,1,0};
         t.origin={.136f+.006f*std::sin(s.phase)*s.speed,-.079f+.004f*std::cos(s.phase*2)*s.speed,-.39f};
+    } else if(mw && info.flat) {
+        float reload=std::sin(3.141593f*std::clamp(info.reloadProgress,0.f,1.f));
+        float recoil=std::max(0.f,1.f-age/.14f);
+        float tilt=.021f*s.speed*std::sin(s.phase);
+        float rise=.025f*recoil;
+        t.x={std::cos(tilt),std::sin(tilt),0};
+        Vec y={-std::sin(tilt),std::cos(tilt),0},z={0,0,1};
+        t.y=y*std::cos(rise)+z*std::sin(rise);
+        t.z=z*std::cos(rise)-y*std::sin(rise);
+        t.origin={.122f+.008f*s.speed*std::sin(s.phase)-.039f*reload,
+                  (id==1?-.111f:-.153f)+.005f*s.speed*std::cos(s.phase*2)+.026f*reload,
+                  -.323f+.033f*recoil-.019f*reload};
+        auto& clips=gun.motion;
+        if(info.reloadProgress>=0){
+            reloadTrack=(!info.ammo && clips[3].duration()>0)?&clips[3]:&clips[2];
+            animate(t,reloadTrack->get(info.reloadProgress,0,.78f));
+        }else if(age<clips[0].duration()){
+            animate(t,clips[0].get(age/clips[0].duration()));
+        }else if(s.drawAge<clips[4].duration()){
+            float progress=s.drawAge/clips[4].duration();
+            auto pose=clips[4].get(progress,0,.63f);
+            pose.delta=pose.delta-clips[4].get(1,0,.63f).delta;
+            animate(t,pose);
+        }
+        if(info.zoom && info.reloadProgress<0 && info.sprint<.2f){
+            t.x={1,0,0};t.y={0,1,0};t.z={0,0,1};
+            auto at=lensPosition(id,info.selectedId,info.optic);
+            t.origin={-at.x,-at.y-.002f+.011f*recoil,-.256f-at.z+.025f*recoil};
+        }
+        t.flat=1;
     } else if(info.flat) {
         // Source (+X forward, +Y left, +Z up) to the flat eye. Match the
         // port's sway and gait without injecting that motion into OpenXR.
@@ -537,6 +758,24 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
         Vec right=tracking::rotate(aim,{1,0,0});
         Vec forward=tracking::rotate(aim,{0,0,-1});
         Vec up=tracking::rotate(aim,{0,1,0});
+        if(rig){
+            t.x=right*(info.mainHand?1.f:-1.f);t.y=up;t.z=forward*(-1.f);
+            t.origin=point(hand.grip);
+            // The HLVR hook points along +Y. Redux traces the bend towards
+            // the knuckles (-Y), 52.43 cm from the palm.
+            if(id==2 && info.spin!=0){
+                // Revolve the model around the trigger guard. Keep the palm tracked.
+                float theta=info.spin;
+                Vec y=t.y,z=t.z;
+                t.y=y*std::cos(theta)+z*std::sin(theta);
+                t.z=z*std::cos(theta)-y*std::sin(theta);
+                t.origin=t.origin+(y-t.y)*.035f-(z-t.z)*.035f;
+            }
+            if(id==Crowbar){
+                t.x=t.x*(-1.f);t.y=t.y*(-1.f);
+                t.origin=t.origin+forward*.0667f;
+            }
+        } else {
         // Bind-space +X left, -Y barrel, +Z top. Crowbar and baton handles
         // instead run along +Z and sit inside the same fist as the katana.
         t.x=right*(-spec.scale);
@@ -544,8 +783,37 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
         t.z=(melee(id)?forward:up)*spec.scale;
         float kick=melee(id)?0.f:std::max(0.f,1.f-age*7.f)*(id==2||id==5?.019f:.010f);
         t.origin=point(hand.grip)-t.x*spec.grip.x-t.y*spec.grip.y-t.z*spec.grip.z-forward*kick;
+        }
     }
     t.tip=t.origin+t.x*tip.x+t.y*tip.y+t.z*tip.z;
+    // The flat animation root carries the original screen-space offset.
+    // In XR use the same bind-space muzzle and controller pose as the ray.
+    // Sprint the complete assembly, including animated hands, around a grip
+    // pivot. Leave tracking and camera projection untouched in the headset.
+    if(info.flat && mw && info.sprint>.001f){
+        float run=info.sprint;
+        auto& clips=gun.motion;
+        animate(t,clips[5].get(run,0,.73f));
+        if(clips[1].duration()>0)animate(t,clips[1].get(std::fmod(clock/clips[1].duration(),1.f),0,.68f*run));
+    }else if(info.flat && info.sprint>.001f){
+        float run=std::clamp(info.sprint,0.f,1.f);
+        float swing=std::sin(s.phase), bounce=std::cos(s.phase*2);
+        float yaw=(-.34f+.041f*swing)*run, pitch=(-.095f+.022f*bounce)*run;
+        float roll=(.29f+.046f*swing)*run;
+        Vec right=tracking::rotate(f.head,{1,0,0}), up=tracking::rotate(f.head,{0,1,0});
+        Vec forward=tracking::rotate(f.head,{0,0,-1});
+        auto rot=[](Vec v,Vec axis,float angle){
+            float c=std::cos(angle);
+            return v*c+tracking::cross(axis,v)*std::sin(angle)+axis*((axis.x*v.x+axis.y*v.y+axis.z*v.z)*(1.f-c));
+        };
+        auto turn=[&](Vec v){return rot(rot(rot(v,right,pitch),up,-yaw),forward,roll);};
+        Vec pivot=point(f.head)+forward*.27f+right*.105f-up*.079f;
+        t.origin=pivot+turn(t.origin-pivot)+(up*(-.017f+.007f*bounce)+right*(.012f*swing)-forward*.014f)*run;
+        t.x=turn(t.x);t.y=turn(t.y);t.z=turn(t.z);
+    }
+    if(mw)t.tip=t.origin+t.x*tip.x+t.y*tip.y+t.z*tip.z;
+    if(!rig && !info.flat && !tool && !melee(id) && hand.aim.ok)
+        t.tip=point(hand.grip)+tracking::rotate(hand.aim,laserOffset(id));
     ctx->UpdateSubresource(s.transform.Get(),0,nullptr,&t,0,0);
     UINT stride=sizeof(Vertex),offset=0;
     ctx->IASetVertexBuffers(0,1,gun.vertices.GetAddressOf(),&stride,&offset);
@@ -556,15 +824,115 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
     ctx->VSSetConstantBuffers(2,1,s.skin.GetAddressOf());
     ctx->PSSetConstantBuffers(1,1,s.transform.GetAddressOf());
     ctx->PSSetSamplers(0,1,s.filter.GetAddressOf());
+    Transform magPose=t,boltPose=t;
     for(unsigned i=0;i<gun.parts.size();++i) {
-        if(!info.flat && i==spec.arms) continue;
+        if(!rig && !info.flat && i==spec.arms) continue;
         // The shotgun shell is parked below the flat camera when not loading.
-        if(!info.flat && id==5 && i==0 && action!=&gun.reload) continue;
+        if(!rig && !info.flat && id==5 && i==0 && action!=&gun.reload) continue;
         auto& surface=gun.parts[i];
+        if(mw && (surface.kind==5 || surface.kind==6)){
+            if((surface.kind==5)==(info.optic!=0))continue;
+            ctx->UpdateSubresource(s.transform.Get(),0,nullptr,&t,0,0);
+        }else if(rig) {
+            Transform p=t;
+            const int phase=info.loadPhase;
+            float pull=info.pull, extraction=info.extract;
+            if(mw && info.flat && info.reloadProgress>=0){
+                const auto& timeline=iw5::items[info.selectedId-iw5::first];
+                const float v=info.reloadProgress,a=timeline.mark[0],b=timeline.mark[1],c=timeline.mark[2];
+                extraction=std::clamp(std::min(v-a+.045f,b-v+.045f)*19.f,0.f,4.2f);
+                pull=std::max(0.f,1.f-std::abs(v-c)*12.f);
+            }
+            switch(surface.kind){
+            case 1: // seated magazine, rebar or rocket
+                if(info.drop.id==id && info.drop.release.ok){
+                    auto& drop=info.drop;
+                    const float dt=drop.age,angle=dt*5.4f;
+                    Transform fall=t;
+                    Vec y=tracking::rotate(drop.release,{0,1,0});
+                    Vec z=tracking::rotate(drop.release,{0,0,1});
+                    fall.x=tracking::rotate(drop.release,{info.mainHand?1.f:-1.f,0,0});
+                    fall.y=y*std::cos(angle)+z*std::sin(angle);
+                    fall.z=z*std::cos(angle)-y*std::sin(angle);
+                    const Vec pivot=weaponRig(id,info.selectedId).port;
+                    fall.origin=point(drop.release)-y*(drop.extract+.80f*dt)+fall.x*(dt*.13f)
+                        +Vec{0,-4.905f*dt*dt,0}+(y-fall.y)*pivot.y+(z-fall.z)*pivot.z;
+                    ctx->UpdateSubresource(s.transform.Get(),0,nullptr,&fall,0,0);
+                    ctx->PSSetShaderResources(0,1,surface.map.GetAddressOf());
+                    ctx->Draw(surface.vertices,surface.first);
+                }
+                if(phase==1 || ((id>=6 || info.selectedId==56) && info.ammo==0))continue;
+                if(reloadTrack && info.selectedId!=56){
+                    auto pose=reloadTrack->get(info.reloadProgress,1);
+                    animate(p,pose,weaponRig(id,info.selectedId).port);
+                }else p.origin=p.origin-t.y*(extraction*.085f);
+                magPose=p;
+                break;
+            case 2: {
+                if(info.selectedId==56){
+                    float open=phase==1?1.f:phase==2?1.f-pull:std::min(1.f,extraction);
+                    p.origin=p.origin-t.z*(.085f*open);
+                    break;
+                }
+                if(reloadTrack){
+                    auto shift=reloadTrack->get(info.reloadProgress,2);
+                    if(std::abs(shift.delta.z)>.001f){
+                        animate(p,shift,weaponRig(id,info.selectedId).slide);
+                        boltPose=p;break;
+                    }
+                }
+                const float blow=std::max(0.f,1.f-std::abs(age-.027f)/.027f);
+                float slide=std::max(pull,id==5?0.f:blow);
+                if(id==1 && !info.ammo && phase!=2)slide=1.f;
+                // Relative travel measured from the local VR pull, pump and AR2 fire clips.
+                p.origin=p.origin+t.z*(slide*(id==5?.0795f:id==3?.0533f:id==4?-.1019f:.0613f));boltPose=p;
+                break;
+            }
+            case 3: {
+                const auto& off=f.hand[1-info.mainHand].grip;
+                if(!info.spare || !off.ok)continue;
+                p.x=tracking::rotate(off,{info.mainHand?1.f:-1.f,0,0});
+                p.y=tracking::rotate(off,{0,1,0});
+                p.z=tracking::rotate(off,{0,0,1});
+                p.origin=point(off);
+                // Keep the magazine lips and the top of a shell outside the palm.
+                if(id==1 || id==3)p.origin=p.origin+p.y*.021f-p.z*.021f;
+                if(id==5)p.origin=p.origin-p.y*.044f-p.z*.048f;
+                if(id==2)p.origin=p.origin+p.z*.029f;
+                break;
+            }
+            case 4:case 5:case 6: // cylinder, brass and rounds move together
+                if(surface.kind>=5 && phase==1)continue;
+                if(surface.kind==6 && !info.ammo)continue;
+                if(phase){
+                    // idle_open rotates both the hinge and cylinder about the same pivot.
+                    float theta=(1.f-pull)*1.57079633f,c=std::cos(theta),sine=std::sin(theta);
+                    p.x=t.x*c+t.y*sine;p.y=t.y*c-t.x*sine;
+                    p.origin=t.origin+(t.x-p.x)*(-.0043f)+(t.y-p.y)*.0367f;
+                }
+                break;
+            }
+            ctx->UpdateSubresource(s.transform.Get(),0,nullptr,&p,0,0);
+        }
+
         ctx->PSSetShaderResources(0,1,surface.map.GetAddressOf());
         ctx->Draw(surface.vertices,surface.first);
     }
+    if(mw && (info.optic || info.sensor)){
+        ctx->IASetVertexBuffers(0,1,s.fittings.vertices.GetAddressOf(),&stride,&offset);
+        for(auto& surface:s.fittings.parts){
+            int type=int(surface.kind)-6;
+            if(type==5?!info.sensor:type!=info.optic)continue;
+            auto at=railPosition(id,info.selectedId,type);
+            auto world=t;
+            world.origin=t.origin+t.x*at.x+t.y*at.y+t.z*at.z;
+            ctx->UpdateSubresource(s.transform.Get(),0,nullptr,&world,0,0);
+            ctx->PSSetShaderResources(0,1,surface.map.GetAddressOf());
+            ctx->Draw(surface.vertices,surface.first);
+        }
+    }
     if(t.heat>0.f) {
+        if(rig)ctx->UpdateSubresource(s.transform.Get(),0,nullptr,&t,0,0);
         ctx->IASetInputLayout(nullptr);
         ctx->VSSetShader(s.flashVS.Get(),nullptr,0);
         ctx->PSSetShader(s.flashPS.Get(),nullptr,0);
@@ -573,6 +941,33 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
         ctx->Draw(3,0);
         ctx->OMSetBlendState(nullptr,nullptr,~0u);
         ctx->OMSetDepthStencilState(nullptr,0);
+    }
+    if(mw && info.flat && flatHands){
+        VrFrame pc=f;
+        auto params=info;
+        params.drawGun=true;params.twoHand=true;params.slot=1;params.mainHand=1;
+        auto& held=pc.hand[1];
+        held.grip=motion::basis(t.origin,t.y-t.z*.13f,t.y*.13f+t.z);
+        held.trigger=age<.13f?1.f:.1f;
+        const auto& rig=weaponRig(id,info.selectedId);
+        auto at=[&](Vec p){return t.origin+t.x*p.x+t.y*p.y+t.z*p.z;};
+        Vec support=id==1?t.origin-t.x*.044f-t.z*.033f-t.y*.021f:at(rig.front);
+        Vec palm=t.y,back=t.z*.68f-t.x*.74f;
+        float v=info.reloadProgress;
+        if(v>=0){
+            auto& timing=iw5::items[info.selectedId-iw5::first];
+            float a=timing.mark[0],b=timing.mark[1],c=timing.mark[2];
+            float pull=std::max(0.f,1.f-std::abs(v-c)*12.f);
+            Vec port=magPose.origin+transformPoint(magPose,rig.port)-magPose.y*.036f;
+            Vec slide=boltPose.origin+transformPoint(boltPose,rig.slide)-t.x*.022f;
+            float load=std::clamp(std::min(v/.12f,(1-v)/.11f),0.f,1.f);
+            float close=std::clamp((v-b)/std::max(.015f,c-b),0.f,1.f);
+            support=support*(1-load)+(port*(1-close)+slide*close)*load;
+            params.spare=v<c;params.pull=pull;
+        }
+        pc.hand[0].grip=motion::basis(support,palm,back);
+        flatHands->draw(ctx,pc,1,params,srgb);
+        flatHands->draw(ctx,pc,0,params,srgb);
     }
 }
 

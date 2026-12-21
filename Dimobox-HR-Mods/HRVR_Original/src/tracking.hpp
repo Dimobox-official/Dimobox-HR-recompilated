@@ -3,6 +3,13 @@
 #include <cmath>
 #include <algorithm>
 namespace tracking {
+// Session focus belongs to OpenXR. Desktop focus controls only Win32 input.
+struct InputFocus {
+    bool tracked,desktop;
+    static InputFocus frame(bool xrFocus,bool rendering,bool gameWindow) {
+        return {xrFocus && rendering, xrFocus && rendering && gameWindow};
+    }
+};
 constexpr float deg=57.29577951308232f;
 struct Vec { float x=0,y=0,z=0; };
 inline Vec cross(Vec a, Vec b) {
@@ -21,6 +28,12 @@ inline Angles angles(const VrPose& p) {
     const Vec right=rotate(p,{1,0,0}), up=rotate(p,{0,1,0});
     return {std::atan2(forward.x,-forward.z)*deg,
             std::asin(std::clamp(forward.y,-1.f,1.f))*deg,std::atan2(right.y,up.y)};
+}
+// Use both horizontal axes. The projected forward axis alone vanishes
+// when looking straight down at the holsters.
+inline float beltYaw(const VrPose& p){
+    Vec r=rotate(p,{1,0,0}),f=rotate(p,{0,0,-1});
+    return std::atan2(r.z+f.x,r.x-f.z);
 }
 inline Vec unroll(Vec ray,float roll) {
     const float s=std::sin(roll),c=std::cos(roll);

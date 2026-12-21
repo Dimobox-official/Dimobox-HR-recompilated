@@ -66,6 +66,8 @@ struct Varying {
     float3 q : TEXCOORD0;
     float3 n : TEXCOORD1;
     float2 uv : TEXCOORD2;
+    float3 localPos : TEXCOORD3;
+    float back : TEXCOORD4;
 };
 Varying vs(float3 p:POSITION,float3 n:NORMAL,float2 uv:TEXCOORD,
            uint4 j:BLENDINDICES,float4 w:BLENDWEIGHT) {
@@ -78,11 +80,13 @@ Varying vs(float3 p:POSITION,float3 n:NORMAL,float2 uv:TEXCOORD,
     o.pos=float4(mx*dot(o.q,right)+d*bx,my*dot(o.q,up)+d*by,d-.03,d);
     o.n=X*N.x+Y*N.y+Z*N.z;
     o.uv=uv;
+    o.localPos=P;o.back=-N.y;
     return o;
 }
 Texture2D metal:register(t0),bump:register(t1),specular:register(t2);
 Texture2D emission:register(t3),electric:register(t4);
 SamplerState detail:register(s0);
+Texture2D<float4> roomLight:register(t7);
 float4 ps(Varying i):SV_Target {
     // CLN receiver panels straddle V=0. Wrapping those coordinates into
     // the empty lower atlas border would leave black strips on the sides.
@@ -106,9 +110,19 @@ float4 ps(Varying i):SV_Target {
         float gloss=pow(saturate(dot(normalize(v+light),n)),46);
         float3 sky=lerp(float3(.05,.04,.055),float3(.27,.38,.53),smoothstep(-.4,.65,r.y));
         float3 albedo=metal.Sample(detail,uv).rgb;
+        // Project the existing CLN metal atlas over the unpainted rear plate.
+        float2 plate=i.localPos.xz;
+        float3 grain=metal.Sample(detail,float2(.27,.44)+plate*1.35).rgb;
+        if(layer<-.5 && abs(i.back)>.52 && i.localPos.y<.17 && plate.y>.042){
+            float ridges=.5+.5*cos(plate.y*1030);
+            float3 brushed=float3(.070,.083,.093)*(.86+.14*ridges)+min(.027,dot(grain,float3(.040,.075,.016)));
+            albedo=lerp(brushed,albedo,smoothstep(.008,.047,dot(albedo,float3(.3,.59,.11))));
+        }
         // Dark moving parts still catch ambient light from the metal housing.
         rgb=max(albedo,float3(.008,.010,.014))*(.55+.86*nl+.48*nv);
         rgb+=specular.Sample(detail,uv).rgb*(sky*(.4+.6*pow(1-nv,3))+gloss*1.35);
+        float4 roomTint=roomLight.Load(int3(0,0,0));
+        if(roomTint.a>.5)rgb*=roomTint.rgb;
         rgb+=emission.Sample(detail,uv).rgb*heat;
     } else {
         float rim=pow(1-saturate(abs(dot(n,v))),3);

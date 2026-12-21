@@ -130,6 +130,11 @@ int main(int argc,char** argv) {
               slot,left.left,left.right,right.left,right.right,left.pixels,left.glow);
         auto held=render(0,1.f,true);
         if(argc>slot) held.save(argv[slot]);
+        if(slot==1 && argc>3){
+            auto original=f;
+            f.hand[1].grip=f.hand[1].aim=motion::basis({-.025f,-.176f,-.47f},{0,0,-1},{0,1,0});
+            render().save(argv[3]);f=original;
+        }
         check(held.pixels>left.pixels+3400,"visible hands below gun housing");
         check(left.pixels>12000 && left.right-left.left>320,"weapon at grip, aligned with aim");
         check(left.left-right.left>24 && left.right-right.right>24,"stereo parallax");

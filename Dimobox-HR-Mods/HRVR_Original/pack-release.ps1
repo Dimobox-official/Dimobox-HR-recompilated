@@ -53,7 +53,12 @@ try {
         [IO.File]::Move($tmp,$dest,$true)
         Write-Output "$Path  $($Files.Count) entries"
     }
+    if(!(Test-Path 'build/iw5-converter.exe') -or $RebuildConverter){
+        & ./build/hl2-import-tools/venv/Scripts/python.exe -m PyInstaller --clean --noconfirm --onefile --name iw5-converter --distpath build --workpath build/iw5/compile --specpath build/iw5 import/iw5/convert.py
+        if($LASTEXITCODE){throw 'Building MW3 importer failed'}
+    }
     $import=[ordered]@{
+        'iw5-converter.exe'='build/iw5-converter.exe'
         'node.exe'='build/node-node.exe'
         'HRVR_Original/import-props.mjs'='import-props.mjs'
         'HRVR_Original/tools/redux_maps.mjs'='tools/redux_maps.mjs'
@@ -91,5 +96,5 @@ try {
     $files['HRVR_Original/notices/Dimobox-Engine.txt']=if(Test-Path '../HRMOD_port/LICENSE'){
         '../HRMOD_port/LICENSE'
     }else{'../HRMOD_port/pc/build-clang/github/LICENSE'}
-    Write-ReleaseArchive 'dist/Dimobox-HR-Mods-0.6.6-Windows-x64.zip' $files
+    Write-ReleaseArchive 'dist/Dimobox-HR-Mods-0.6.13-Windows-x64.zip' $files
 }finally{Pop-Location}

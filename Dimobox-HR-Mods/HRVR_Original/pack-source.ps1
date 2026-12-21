@@ -7,7 +7,7 @@ Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $PSScriptRoot 'dist'
-$output = Join-Path $dist 'Dimobox-HR-Mods-0.6.6-Source.zip'
+$output = Join-Path $dist 'Dimobox-HR-Mods-0.6.13-Source.zip'
 $files = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 $utf8 = [Text.UTF8Encoding]::new($false,$true)
 
@@ -59,6 +59,7 @@ foreach ($leaf in 'pack-release.ps1','RELEASE-RU.md','import/import.mjs') {
     if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $leaf) -PathType Leaf) { Add-SourceFile "$mod/$leaf" }
 }
 Add-SourceFile "$mod/BUILD-RU.md"
+Add-SourceFile "$mod/import/iw5/convert.py"
 Add-SourceFile "$mod/import/hl2/README.md"
 Add-SourceFile "$mod/import/hl2/build.ps1"
 Add-SourceFile "$mod/import/hl2/requirements.txt"
@@ -129,7 +130,7 @@ function Read-PublicSource([string]$Name) {
 
 foreach ($required in "$mod/src/Setup.cs","$mod/src/addon.cpp","$mod/src/dimobox_xr.nut",
                         "$mod/sdk/reshade.hpp","$mod/sandbox/main.cpp","$mod/sandbox/bindings.inc",
-                        "$mod/import/hl2/converter.py","$mod/import/hl2/convert.py","$mod/import/hl2/vpk.py",
+                        "$mod/import/hl2/vr_rigs.py","$mod/import/hl2/converter.py","$mod/import/hl2/convert.py","$mod/import/hl2/vpk.py",
                         "$mod/import/hl2/sounds.py","$mod/import/hl2/skeleton.py",
                         "$cpp/third_party/squirrel/COPYRIGHT","$pc/tools/source_models.mjs","$pc/tools/source_pack.mjs") {
     if (!$files.ContainsKey($required)) { throw "Incomplete sources: $required" }

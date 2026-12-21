@@ -58,6 +58,10 @@ try {
             elseif($test -eq 'wrist_hud'){ & ./build/wrist_hud_test.exe build/wrist-hud.bmp }
             else { & "./build/$($test)_test.exe" }
             if($LASTEXITCODE){throw "$test tests failed $LASTEXITCODE"}
+            if($test -eq 'hl2_models' -and ((Test-Path -LiteralPath 'build/dimobox_hlvr2.dat') -or (Test-Path -LiteralPath 'build/dimobox_hlvr1.dat'))){
+                & ./build/hl2_models_test.exe build/hl2-rigs-pc.bmp build/hl2-rigs-vr.bmp build
+                if($LASTEXITCODE){throw "HLVR stereo test failed $LASTEXITCODE"}
+            }
         }
         Add-Type -AssemblyName System.Drawing
         foreach($file in Get-ChildItem build/gloves-*.bmp,build/fletcher-wheel.bmp,build/katana.bmp,build/cln.bmp,build/nrg.bmp,build/wrist-hud.bmp,build/mods-*.bmp,build/arsenal-*.bmp,build/hl2*.bmp){

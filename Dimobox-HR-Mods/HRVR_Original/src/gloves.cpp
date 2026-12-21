@@ -2,6 +2,7 @@
 // Controller basis and joint limits follow Dimobox vrplay.inc and game_vr.cpp.
 #include "gloves.hpp"
 #include "tracking.hpp"
+#include "motion.hpp"
 #include "hero.hpp"
 #include "katana.hpp"
 #include "firearms.hpp"
@@ -230,9 +231,39 @@ void hand(Parts& p,const VrFrame& f,int h,const GloveInfo& info) {
 }
 
 
+// Estimate a lower-body pose from the headset and locomotion input. Both
+// eyes use the same gait phase. No extra trackers or camera motion required.
+void legs(Parts& p,const VrFrame& f,const GloveInfo& g) {
+    float yaw=tracking::beltYaw(f.head);
+    const V right{std::cos(yaw),0,std::sin(yaw)},up{0,1,0},front{right.z,0,-right.x};
+    const V floor=pos(f.head)-up*g.eyeHeight;
+    V travel=front*g.walkZ+right*g.walkX;
+    for(int side:{-1,1}){
+        float phase=g.stride+(side<0?3.141593f:0.f),lift=std::max(0.f,std::sin(phase))*g.walk;
+        V hip=floor+right*(.118f*side)+up*(g.eyeHeight-g.hipDrop-.12f)-front*.095f;
+        V foot=floor+right*(.154f*side)+travel*(std::cos(phase)*.24f)+up*(.106f+.102f*lift);
+        V knee=(hip+foot)*.5f+front*(.085f+.09f*lift)+right*(.014f*side);
+        auto armour=[&](V a,V b,float w,bool shin){
+            V axis=unit(a-b),facing=unit(tracking::cross(right,axis)),mid=(a+b)*.5f;
+            float half=.5f*std::sqrt(dot(a-b,a-b));
+            piece(p,mid,right*w,facing*(w*.98f),axis*half,rubber);
+            piece(p,mid-facing*(w*.57f),right*(w*.94f),facing*(w*.61f),axis*(half*.77f),dark);
+            piece(p,mid-facing*(w*1.15f),right*(w*.57f),facing*.012f,axis*(half*.57f),joint);
+            for(float q:{-.65f,.65f})piece(p,mid+axis*(q*half),right*(w*1.04f),facing*(w*1.05f),axis*.018f,joint);
+            if(shin)piece(p,mid+right*(w*.58f*side)-facing*w,right*.007f,facing*.012f,axis*.066f,cyan);
+        };
+        armour(hip,knee,.092f,false);armour(knee,foot,.074f,true);
+        piece(p,knee+front*.036f,right*.095f,front*.097f,up*.102f,joint);
+        piece(p,knee+front*.097f,right*.078f,front*.048f,up*.082f,steel);
+        piece(p,knee+front*.144f,right*.046f,front*.004f,up*.009f,rubber);
+        piece(p,foot+front*.058f-up*.015f,right*.082f,up*.084f,front*.157f,rubber);
+        piece(p,foot+front*.143f-up*.02f,right*.085f,up*.059f,front*.084f,dark);
+        piece(p,foot+front*.061f-up*.086f,right*.086f,up*.018f,front*.17f,joint);
+    }
+}
 void holster(Parts& p,const VrPose& head,int slot,float hipDrop) {
     if(slot<1 || slot>3 || !good(head)) return;
-    float yaw=tracking::angles(head).yaw/tracking::deg;
+    float yaw=tracking::beltYaw(head);
     const V right{std::cos(yaw),0,std::sin(yaw)},up{0,1,0},back{-right.z,0,right.x};
     const bool shoulder=slot==3;
     V anchor=pos(head)+right*(shoulder?.14f:slot==1?.24f:-.24f)
@@ -399,6 +430,8 @@ bool Gloves::init(ID3D11Device* device,const char* archives,bool flatOnly) {
     s->bladeReady=s->heroReady && s->katana.init(device,archives);
     s->gunReady=s->heroReady && s->guns.init(device,archives);
     s->hl2Ready=s->hl2.init(device,archives);
+    if(flatOnly && iw5::ready)s->heroReady=s->hero.init(device,archives);
+    if(s->hl2Ready && !flatOnly)s->hl2.loadRigs(device,archives);
     for(int id=1; id<=13 && s->hl2Ready; ++id) s->hl2Ready=s->hl2.has(id);
     s->hudReady=s->heroReady && s->hud.init(device,archives);
     vrLog("VR meshes: hero=%d katana=%d guns=%d wrist=%d",s->heroReady,s->bladeReady,s->gunReady,s->hudReady);
@@ -411,6 +444,31 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
     if(!state_||!dest||eye<0||eye>1||!good(f.eye[eye])) return false;
     auto& s=*state_;
     s.parts.clear();
+    const bool body=info.body && !info.flat && !info.terminal && good(f.head);
+    if(body && !s.hero.hasLegs())legs(s.parts,f,info);
+    if(info.blinkState){
+        const auto color=info.blinkState==1 ? mint:red;
+        V end=info.blinkTarget+V{0,.035f,0}, start=info.blinkOrigin;
+        auto segment=[&](V a,V b,float r){
+            V half=(b-a)*.5f;
+            if(dot(half,half)<.000001f)return;
+            V side=unit(tracking::cross(half,std::abs(unit(half).y)>.94f?V{1,0,0}:V{0,1,0}));
+            piece(s.parts,a+half,side*r,unit(tracking::cross(half,side))*r,half,color);
+        };
+        float distance=std::sqrt(dot(end-start,end-start));
+        V tangent=info.blinkDir*distance;
+        V prev=start;
+        for(int i=1;i<=24;i++){
+            float t=i/24.f;
+            V p=start+tangent*(t-t*t)+(end-start)*(t*t);
+            segment(prev,p,.006f);prev=p;
+        }
+        piece(s.parts,end,{.032f,0,0},{0,.015f,0},{0,0,.032f},color);
+        for(int i=0;i<32;i++){
+            float a=i*.19634954f,b=a+.19634954f;
+            segment(end+V{std::cos(a),0,std::sin(a)}*.50f,end+V{std::cos(b),0,std::sin(b)}*.50f,.012f);
+        }
+    }
     const V menuHalf=(info.menuBeamEnd-info.menuBeamStart)*.5f;
     if(dot(menuHalf,menuHalf)>.0001f && dot(menuHalf,menuHalf)<3.f){
         const V axis=unit(menuHalf);
@@ -432,14 +490,35 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
     bool visible[2]{};
     const bool gun=info.slot==1||info.slot==2;
     const int display=gun && info.mainHand==0?1:0;
+    if(gun && info.drawGun && !info.hl2Weapon && !info.terminal && !info.wheel &&
+       info.shotAge<.067f && unsigned(info.mainHand)<2) {
+        const auto& hand=f.hand[info.mainHand];
+        if(good(hand.grip) && good(hand.aim)) {
+            const V barrel=info.slot==1?V{0,.185f,-.59f}:V{0,.18f,-.60f};
+            V muzzle=pos(hand.grip)+tracking::rotate(hand.aim,barrel);
+            V ahead=tracking::rotate(hand.aim,{0,0,-1});
+            float k=1.f-std::max(0.f,info.shotAge)/.067f;
+            float radius=(info.slot==1 && info.modeCurrent==2?.048f:.026f)*k;
+            const Color flame=info.slot==1?Color{1,.4f,.065f,1}:Color{.04f,.67f,1,1};
+            for(int j=0;j<7;j++){
+                float angle=j*.897598f+info.shotAge*24.f;
+                V spoke=tracking::rotate(hand.aim,{std::cos(angle),std::sin(angle),0});
+                V axis=(ahead*(j%2?.07f:.044f)+spoke*(.016f+(j%3)*.008f))*k;
+                piece(s.parts,muzzle+axis,spoke*(radius*.31f),tracking::cross(ahead,spoke)*(radius*.34f),axis,flame);
+            }
+            piece(s.parts,muzzle+ahead*(k*.049f),tracking::rotate(hand.aim,{radius,0,0}),
+                  tracking::rotate(hand.aim,{0,radius,0}),ahead*(k*.057f),Color{1,.96f,.81f,1});
+        }
+    }
     if(!info.flat && !info.terminal && !info.wheel && gun && info.drawGun &&
        info.laserLength>.025f && info.laserLength<=35.f && unsigned(info.mainHand)<2){
         const auto& weapon=f.hand[info.mainHand];
         if(good(weapon.grip) && good(weapon.aim)){
             V start=pos(weapon.grip)+tracking::rotate(weapon.aim,info.laserOffset);
             V half=tracking::rotate(weapon.aim,{0,0,-info.laserLength*.5f});
-            piece(s.parts,start+half,tracking::rotate(weapon.aim,{.0018f,0,0}),
-                  tracking::rotate(weapon.aim,{0,.0018f,0}),half,red);
+            float line=info.hl2Weapon==6?.00032f:info.hl2Weapon==3?.00065f:.0018f;
+            piece(s.parts,start+half,tracking::rotate(weapon.aim,{line,0,0}),
+                  tracking::rotate(weapon.aim,{0,line,0}),half,red);
         }
     }
     for(int h=0;h<2;++h) {
@@ -457,8 +536,8 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
         if(h==0||info.nearSlot[1]!=info.nearSlot[0]||!good(f.hand[0].grip))
             holster(s.parts,f.head,info.nearSlot[h],info.hipDrop);
     }
-    if(s.parts.empty() && !visible[0] && !visible[1] && !info.wheel && !info.terminal &&
-       !info.achievementIndex && !info.hl2Weapon && !info.sandboxTool && !info.arsenal) return true;
+    if(!body && s.parts.empty() && !visible[0] && !visible[1] && !info.wheel && !info.terminal &&
+       info.totalXp<0 && !info.achievementIndex && !info.hl2Weapon && !info.sandboxTool && !info.arsenal) return true;
     if(s.parts.size()>maxParts) return false;
     const auto& pose=f.eye[eye];
     const auto& a=f.fov[eye];
@@ -497,8 +576,30 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
     ctx->PSSetShader(s.ps.Get(),nullptr,0);
     if(!s.parts.empty()) ctx->DrawInstanced(s.vertexCount,UINT(s.parts.size()),0,0);
     const bool srgb=fmt==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || fmt==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    ctx->PSSetShaderResources(7,1,&info.sceneLight);
+    if(body && s.hero.hasLegs())s.hero.draw(ctx,f,2,info,srgb);
+    if(body && s.gunReady && tracking::rotate(f.head,{0,0,-1}).y<-.12f){
+        float yaw=tracking::beltYaw(f.head);
+        V r{std::cos(yaw),0,std::sin(yaw)},fw{r.z,0,-r.x},u{0,1,0};
+        VrFrame worn=f;
+        GloveInfo item{};
+        item.drawGun=true;item.modeCurrent=1;
+        auto& handle=worn.hand[1];
+        for(int slot=1;slot<=2;slot++){
+            if(!info.hl2Weapon && info.slot==slot)continue;
+            item.slot=slot;
+            V p=pos(f.head)+r*(slot==1?.36f:-.36f)-fw*.06f-u*(info.hipDrop+.13f);
+            handle.grip=handle.aim=motion::basis(p,unit(fw*.25f-u),fw);
+            s.guns.draw(ctx,worn,item,srgb);
+        }
+        if(s.bladeReady && (info.hl2Weapon || info.slot!=3)){
+            item.slot=3;item.bladeFraction=1;
+            handle.grip=motion::basis(pos(f.head)+r*.12f-fw*.21f+u*.06f,unit(u*(-.85f)-r*.45f),fw);
+            s.katana.draw(ctx,worn,item,srgb);
+        }
+    }
     if(s.heroReady) for(int h=0;h<2;++h) if(visible[h]) s.hero.draw(ctx,f,h,info,srgb);
-    if((info.hl2Weapon && s.hl2Ready) || s.hl2.hasTool(info.sandboxTool)) s.hl2.draw(ctx,f,info,srgb);
+    if((info.hl2Weapon && s.hl2Ready) || s.hl2.hasTool(info.sandboxTool)) s.hl2.draw(ctx,f,info,srgb,s.heroReady?&s.hero:nullptr);
     if(!info.hl2Weapon && s.bladeReady && info.drawBlade && info.slot==3) s.katana.draw(ctx,f,info,srgb);
     if(!info.hl2Weapon && s.gunReady && info.drawGun && gun) s.guns.draw(ctx,f,info,srgb);
     if(!info.flat && s.hudReady && info.health>=0) s.hud.draw(ctx,f,eye,info,srgb);

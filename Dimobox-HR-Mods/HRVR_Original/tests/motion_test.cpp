@@ -1,4 +1,5 @@
 #include "motion.hpp"
+#include "mod_audio.hpp"
 #include <cassert>
 #include <sstream>
 #include <string>
@@ -110,7 +111,144 @@ static void firearmTest(int side,int slot){
     o.grip.ok=false;tick();assert(!m.info.twoHand && m.info.slot==slot);
     o.grip.ok=true;tick();assert(!m.info.twoHand);
 }
+static void reloadTest(int main) {
+    Motion m;
+    VrFrame f{};
+    auto& a=f.hand[main];auto& b=f.hand[1-main];
+    f.head=pose(0,0,0);a.grip=a.aim=pose(0,-.3f,-.45f);
+    b.grip=pose(.2f,-.4f,-.34f);
+    m.info.mainHand=main;
+    m.hl2=m.info.selectedId=m.info.hl2Weapon=1;
+    auto& g=m.info;
+    g.reserve=25;g.ammo=0;
+    vrRigs[1]={{0,.04f,-.18f},{0,-.09f,.04f},{0,.04f,.02f},{},true};
+    auto step=[&](){m.update(f,.012f,true);};
+    auto buttons=[&](bool use=false){return m.loading.buttons(g,true,use,0,m.pulseMask);};
+    step();step();
+    assert(buttons(true)==152);
+    m.loading.ack(g,1,128);
+    b.grip=pose(.22f,-.1f,.07f);b.squeeze=1;step();
+    assert(g.spare && !m.hands[1-main].grab && buttons()==8);
+    b.grip.ok=false;step();step();
+    b.grip=pose(.06f,-.445f,-.39f);step();
+    assert(!g.spare && !g.twoHand && buttons()==40);
+    assert(buttons()==40); // held until acknowledged
+    m.loading.ack(g,2,0);g.ammo=18;
+    b.squeeze=0;step();
+    b.grip=pose(.06f,-.23f,-.43f);b.squeeze=1;step();
+    assert(m.loading.cycling && !m.hands[1-main].grab);
+    b.grip.p[2]+=.085f;step();
+    assert(g.pull==1 && buttons()==8);
+    b.squeeze=0;step();assert(buttons()==200);
+    m.loading.ack(g,0,128);
+    b.grip=pose(.06f,-.41f,-.43f);b.squeeze=1;step();
+    assert(m.loading.removing && !m.hands[1-main].grab);
+    b.grip.p[1]-=.10f;step();assert(buttons()==24);
+    m.loading.ack(g,1,0);b.squeeze=0;step();
+    g.reserve=0;b.grip=pose(.2f,-.1f,.12f);b.squeeze=1;step();
+    assert(!g.spare);
+    g.reserve=12;b.squeeze=0;step();b.squeeze=1;step();
+    assert(g.spare);
+    b.grip.ok=false;for(int i=0;i<36;i++)step();assert(!g.spare && buttons()==8);
+    vrRigs[1]={};
+    vrRigs[5]={{0,.05f,-.74f},{0,0,-.20f},{0,0,-.35f},{0,0,-.35f},true};
+    m.hl2=g.selectedId=g.hl2Weapon=5;g.ammo=4;
+    b.grip=pose(0,-.3f,-.8f);b.squeeze=0;step();b.squeeze=1;step();
+    assert(g.twoHand);
+    m.loading.ack(g,2,128);step();
+    assert(!g.twoHand && m.loading.cycling);
+    b.grip.p[2]+=.11f;step();assert(g.pull==1 && buttons()==8);
+    b.grip.p[2]-=.11f;step();assert(buttons()==72 && g.twoHand);
+    vrRigs[5]={};
+}
 int main() {
+    reloadTest(0);reloadTest(1);
+    {
+        EjectButton button;
+        assert(!button.update(1,true,.02f) && !button.update(1,false,.02f));
+        assert(!button.update(1,true,.02f) && button.update(1,false,.09f));
+        assert(!button.update(1,true,.02f) && !button.update(1,true,.28f) && button.crouch);
+        assert(!button.update(1,false,.02f) && !button.crouch);
+        Motion m;
+        VrFrame f{};
+        f.head=pose(0,0,0);f.hand[1].grip=f.hand[1].aim=pose(0,-.2f,-.5f);
+        f.hand[0].grip=pose(0,-.2f,-.81f);
+        auto off=[&](){m.update(f,.016f,true);return m.alternate(f,true,.016f);};
+        off();f.hand[0].trigger=1;assert(!off());
+        f.hand[0].squeeze=1;for(int i=0;i<10;i++)assert(!off());
+        assert(m.info.twoHand);
+        f.hand[0].trigger=0;assert(!off());
+        f.hand[0].trigger=1;assert(off());
+        f.hand[0].trigger=0;for(int i=0;i<6;i++)off();
+        f.hand[0].squeeze=0;for(int i=0;i<10;i++)assert(!off());
+        f.hand[0].trigger=0;off();f.hand[0].trigger=1;
+        for(int i=0;i<5;i++)off();
+        assert(off());
+        vrRigs[1].ready=true;
+        Feedback msg;msg.hl2=m.hl2=1;m.accept(msg);msg.loadPhase=1;m.accept(msg);off();
+        assert(m.info.drop.release.ok && m.info.drop.id==1);
+        m.info.shotAge=.016f;auto visual=f;m.fitToGun(visual);
+        assert(visual.hand[1].grip.p[2]>-.49f && rotate(visual.hand[1].aim,{0,0,-1}).y>.04f);
+        int hits=0;for(int i=0;i<50;i++){off();hits+=m.dropSound;}
+        assert(hits==1 && !m.info.drop.id);
+        visual=f;m.fitToGun(visual);assert(visual.hand[1].grip.p[2]==-.5f);
+        vrRigs[1]={};
+        mods::Audio sounds;
+        if(std::ifstream("build/dimobox_hlvr_audio1.dat")){
+            assert(sounds.loadVR("build/dimobox_hlvr_audio1.dat")>=6);
+        }
+    }
+    Blink testBlink;
+    assert(!testBlink.step(true,0,1,.01f,false)); // no launch from held stick
+    assert(!testBlink.step(true,0,0,.01f,false));
+    assert(testBlink.step(true,0,.95f,.01f,false) && testBlink.aiming);
+    assert(testBlink.step(true,0,0,.01f,false) && !testBlink.confirm);
+    testBlink.step(true,0,0,.01f,false);testBlink.step(true,0,1,.01f,false);
+    assert(testBlink.step(true,0,0,.01f,true) && testBlink.confirm>0);
+    testBlink.step(false,0,0,.01f,true); assert(!testBlink.confirm && !testBlink.aiming);
+    testBlink.step(true,0,0,.01f,false);
+    testBlink.step(true,0,.9f,.01f,false);
+    assert(testBlink.step(true,0,.9f,.01f,true,true,true) && testBlink.confirm>0 && !testBlink.aiming);
+    assert(testBlink.step(true,0,0,.15f,false,false,true) && testBlink.lockTrigger);
+    assert(!testBlink.step(true,0,0,.01f,false) && !testBlink.lockTrigger);
+    {
+        iw5::ready=true;
+        auto& rig=mwRigs[56-iw5::first];
+        rig.ready=true;rig.slide={0,-.04f,-.32f};rig.port={0,-.04f,-.27f};
+        GloveInfo g;g.mainHand=1;g.hl2Weapon=3;g.selectedId=56;g.ammo=0;g.reserve=3;
+        ManualLoad load;Hand main,off;main.valid=off.valid=true;
+        int pulses=0;
+        auto grip=[&](Vec p,bool press,bool held=true){
+            bool used=false;off.pos=p;
+            load.move(g,main,off,p,true,press,held,used,pulses,.012f);
+        };
+        grip(rig.slide,true);grip(rig.slide+Vec{0,0,-.09f},false);
+        assert((load.pending&112)==16);
+        load.ack(g,1,128);grip({},false,false);
+        grip({-.22f,0,.09f},true);assert(g.spare);
+        grip(rig.port,false);assert(!g.spare && (load.pending&112)==32);
+        load.ack(g,2,0);g.ammo=1;grip({},false,false);
+        grip(rig.slide+Vec{0,0,-.09f},true);grip(rig.slide,false);
+        assert(g.pull>.92f);grip({},false,false);
+        assert((load.pending&112)==64);
+        load.ack(g,0,128);assert(!load.pending && !g.loadPhase);
+        rig={};iw5::ready=false;
+    }
+    for(int phase:{1,2}){
+        GloveInfo g;g.hl2Weapon=2;g.loadPhase=phase;
+        ManualLoad load;int pulses=0;
+        auto move=[&](float x,bool spin=false){load.revolver(g,pose(x,0,0),true,spin,.02f,pulses);};
+        move(0);move(.002f);assert(!load.pending);
+        move(.04f);move(.08f);assert((load.pending&112)==64);
+        load.ack(g,0,128);
+        move(.08f,true);move(.08f,true);assert(!g.spin);
+        for(int i=0;i<12;i++)load.revolver(g,pose(.08f,i%2?.034f:0,0),true,true,.02f,pulses);
+        assert(g.spin!=0 && load.angular>9 && load.buttons(g,true,false,1,pulses)==8);
+        float speed=load.angular;
+        for(int i=0;i<6;i++)load.revolver(g,pose(.08f,.034f,0),true,true,.02f,pulses);
+        assert(load.angular<speed && load.angular>0);
+        move(.08f,false);assert(!g.spin && !load.pending);
+    }
     for(int h=0;h<2;++h)for(int slot=1;slot<=2;++slot)firearmTest(h,slot);
     swordTest(0);swordTest(1);
     VrFrame f;
@@ -219,6 +357,15 @@ int main() {
     std::string base="52 1 4 2 0 3 62 81 140 0 3 0 0 0 1 480 0 0 0 375 0 0 0 0 0 0 0 0 -1 0 0 0 0 0";
     assert(feedback.read((base+" 16 851 1 1476 2").c_str()) && feedback.reduxMap==16 && feedback.reduxId==851 && feedback.reduxCount==1476 && feedback.vehicle==2);
     assert(feedback.read((base+" 16 851 2 1476 0 1234 4").c_str()) && feedback.laserCm==1234 && feedback.reduxReason==4);
+    auto death=base+" 16 851 1 1476 0 0 0 0 0 0 3 D";
+    assert(!feedback.read(death.c_str()));death[3]='0';
+    assert(feedback.read(death.c_str()) && feedback.dying && !feedback.game);
+    assert(feedback.read(base.c_str()) && !feedback.dying);
+    const auto targetBase=base+" 16 851 1 1476 0 0 0 0 0 0 3 T ";
+    assert(feedback.read((targetBase+"25 1 -80 260 -150 R 0").c_str()) && feedback.blinkId==25 && feedback.bz==-150);
+    assert(feedback.read((targetBase+"25 2 50 140 -12 P 4 R 0").c_str()) && feedback.blinkReason==4);
+    assert(!feedback.read((targetBase+"25 2 50 140 -12 P 9").c_str()));
+    assert(!feedback.read((targetBase+"25 1 50 1400 -12").c_str()));
     const auto radarBase=base+" 16 851 1 1476 0 0 0 0 0 0 3 R ";
     assert(feedback.read((radarBase+"2 100 40402").c_str()) && feedback.radarCount==2 && feedback.radar[1]==40402);
     for(auto invalid:{"17","1 -1","2 43","1 80802","0 extra"})assert(!feedback.read((radarBase+invalid).c_str()));
@@ -226,6 +373,21 @@ int main() {
     assert(!feedback.read((base+" 16 851 1 1476 0 0 0 0 0 0 4").c_str()));
     for(auto invalid:{" 16 851 1"," 17 1 1 1 0"," 2 -1 0 2 0"," 2 1 1 9000 0"," 1 1 1 9 2 x"," 1 1 1 9 3"})
         assert(!feedback.read((base+invalid).c_str()));
+    auto xp=base+" 16 851 1 1476 0 0 0 0 0 0 3 E ";
+    Motion hud;
+    assert(feedback.read((xp+"1000 2 M 1 128 R 1 100").c_str()) && feedback.kills==2 && feedback.radarCount==1);
+    hud.accept(feedback);assert(hud.info.xpGain==0);
+    assert(feedback.read((xp+"1050 3").c_str()));hud.accept(feedback);
+    assert(hud.info.xpGain==50 && hud.info.kills==3);
+    hud.accept(feedback);assert(hud.info.xpGain==50);
+    assert(feedback.read((xp+"1100 4").c_str()));hud.accept(feedback);
+    assert(hud.info.xpGain==100);
+    assert(feedback.read((xp+"50 0").c_str()));hud.accept(feedback);assert(!hud.info.xpGain);
+    assert(!feedback.read((xp+"-1 0").c_str()) && !feedback.read((xp+"2 -2").c_str()));
+    std::string extLoad=base+" 16 851 1 1476 0 0 0 0 0 0 3 M ";
+    assert(feedback.read((extLoad+"2 128 R 1 40402").c_str()) && feedback.loadPhase==2 &&
+           feedback.loadToken==128 && feedback.radarCount==1);
+    assert(!feedback.read((extLoad+"0 64").c_str()) && !feedback.read((extLoad+"3 0").c_str()));
     assert(arsenalSector(0,0,7)==7);
     for(int count=14;count<=20;count++)for(int id=0;id<count;id++){
         float a=id*6.28318530718f/count;

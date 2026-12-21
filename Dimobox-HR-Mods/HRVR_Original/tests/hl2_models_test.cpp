@@ -58,6 +58,7 @@ int main(int argc,char** argv) {
     check(!guns.init(device.Get(),"missing-directory")&&!guns.has(1),"absent pack");
     check(guns.init(device.Get(),".."),"HVM and HVA models, skins, shaders");
     check(!guns.has(0)&&!guns.has(14)&&!guns.has(-1),"invalid slot IDs");
+    if(argc>3)check(guns.loadRigs(device.Get(),argv[3]),"VR cache import");
     Hero hero;
     check(hero.init(device.Get(),".."),"Fletcher mesh");
 
@@ -105,7 +106,7 @@ int main(int argc,char** argv) {
             hero.draw(deferred.Get(),f,info.mainHand,info,true);
             if(info.twoHand) hero.draw(deferred.Get(),f,1-info.mainHand,info,true);
         }
-        guns.draw(deferred.Get(),f,info,true);
+        guns.draw(deferred.Get(),f,info,true,&hero);
         ComPtr<ID3D11CommandList> cmds;
         check(SUCCEEDED(deferred->FinishCommandList(FALSE,&cmds)),"record eye");
         ctx->ExecuteCommandList(cmds.Get(),TRUE);
@@ -122,6 +123,39 @@ int main(int argc,char** argv) {
         ctx->Unmap(read.Get(),0);
         return result;
     };
+    if(argc>3 && GetFileAttributesA((std::string(argv[3])+"/dimobox_iw51.dat").c_str())!=INVALID_FILE_ATTRIBUTES){
+        check(guns.loadIW5(device.Get(),argv[3]),"load local MW3");
+        iw5::ready=true;
+        Sheet pc[2],xr[2];
+        for(int n=0;n<iw5::size;n++){
+            info={};info.selectedId=iw5::first+n;info.hl2Weapon=iw5::items[n].model;
+            info.hudTimeMs=3000*n+2000;info.ammo=1;info.drawGun=true;info.flat=true;
+            render();info.hudTimeMs+=1200;auto held=render();
+            check(held.pixels>200,"MW3 PC");pc[n/16].add(n%16,held);
+            info.sprint=1;check(render().bgra!=held.bgra,"MW3 sprint");info.sprint=0;
+            info.reloadProgress=.38f;check(render().bgra!=held.bgra,"MW3 reload");info.reloadProgress=-1;
+            f.hand[1].aim=f.hand[1].grip=motion::basis({-.19f,-.015f,-.76f},{1,0,0},{0,1,0});
+            info.flat=false;
+            auto left=render(),right=render(1);
+            check(left.pixels>150 && left.bgra!=right.bgra,"MW3 stereo");
+            xr[n/16].add(n%16,left);
+            info.loadPhase=1;
+            check(left.bgra!=render().bgra,"MW3 detached magazine");
+            info.loadPhase=2;info.pull=1;
+            if(left.bgra==render().bgra && info.selectedId!=56){
+                f.hand[1].aim=f.hand[1].grip=motion::basis({.19f,-.21f,-.59f},{-1,0,0},{0,.6f,.8f});
+                auto reversed=render();info.pull=0;
+                check(reversed.bgra!=render().bgra,"MW3 slide on opposite face");
+            }
+            info.loadPhase=0;info.pull=0;
+            auto plain=render();
+            info.optic=1+n%4;info.sensor=true;
+            check(plain.bgra!=render().bgra,"mounted optics and sensor");
+        }
+        pc[0].save("build/iw5-pc.bmp");pc[1].save("build/iw5-pc2.bmp");
+        xr[0].save("build/iw5-vr.bmp");xr[1].save("build/iw5-vr2.bmp");
+        std::puts("IW5 PC and VR passed for all 25 models");
+    }
     Sheet desktop,vr;
     for(int id=1;id<=13;++id) {
         check(guns.has(id),"complete collection");
@@ -131,6 +165,9 @@ int main(int argc,char** argv) {
         info.hudTimeMs+=1500;
         Frame pc=render();
         desktop.add(id-1,pc);
+        info.sprint=1;auto running=render();
+        check(running.bgra!=pc.bgra && running.pixels>260,"sprint pose visible");
+        info.sprint=0;
         info.shotAge=.032f;
         Frame shot=render();
         if(id==1) desktop.add(13,shot);
@@ -157,7 +194,44 @@ int main(int argc,char** argv) {
         pose.hands[1].dir={1,0,0};
         f.hand[0].grip=main.grip;
         pose.fitToGun(f);
+        info.ammo=5;
         auto left=render(),right=render(1);
+        if(argc>3 && id<=7){
+            if(id==2){
+                info.spin=.31f;
+                check(render().bgra!=left.bgra && render(1).bgra!=right.bgra,"revolver spins around guard");
+                info.spin=0;
+            }
+            if(id==6){
+                auto saved=main;
+                main.grip=main.aim=motion::basis({-.03365f,-.1575f,-.41f},{0,0,-1},{0,1,0});
+                auto through=render();
+                check(through.pixels>500 && through.bgra[(H/2)*W+W/2]!=through.bgra[0],"solid scope before lens composition");
+                main=saved;
+            }
+            info.spare=true;
+            auto off=f.hand[0].grip;
+            f.hand[0].grip=motion::basis({-.265f,-.15f,-.48f},{0,0,-1},{0,1,0});
+            auto carried=render(),carriedR=render(1);
+            vrLog("Item %d pixels %d -> %d",id,left.pixels,carried.pixels);
+            check(carried.bgra!=left.bgra && carriedR.bgra!=right.bgra,"visible offhand ammunition");
+            f.hand[0].grip=off;info.spare=false;
+            if(id==1||id==3||id==5){
+                info.pull=1;
+                check(render().bgra!=left.bgra,"moving slide or pump");info.pull=0;
+            }
+            if(id!=5 && id!=7){
+                info.loadPhase=1;
+                check(render().bgra!=left.bgra,"removed magazine or swung cylinder");
+                if(id==1 || id==3 || id==4){
+                    auto empty=render(),emptyRight=render(1);
+                    info.drop={main.aim,.075f,.46f,0,id};
+                    check(render().bgra!=empty.bgra && render(1).bgra!=emptyRight.bgra,"magazine falls in both eyes");
+                    info.drop={};
+                }
+                info.loadPhase=0;
+            }
+        }
         vrLog("HL2 %02d PC %d (%d firing) XR %d / %d",id,pc.pixels,shot.pixels,left.pixels,right.pixels);
         vr.add(id-1,render(0,1.f,true));
         if(id<=7) {

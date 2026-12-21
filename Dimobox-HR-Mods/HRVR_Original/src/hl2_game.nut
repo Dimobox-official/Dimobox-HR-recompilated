@@ -17,9 +17,41 @@ xr.hl2Profiles <- [null,
     {cap=0,  wait=0.46, delay=0.0,     damage=15.0}, // stunstick
     {cap=1,  wait=0.43, delay=0.84,    damage=90.0}  // SLAM
 ];
+// Local IW5 cache slots are disjoint from external script IDs (14..19).
+xr.iwProfiles <- [
+    {baseId=3,cap=30,wait=0.077,delay=2.33,damage=7.0},
+    {baseId=3,cap=30,wait=0.095,delay=3.53,damage=9.0},
+    {baseId=3,cap=30,wait=0.084,delay=2.47,damage=8.0},
+    {baseId=3,cap=30,wait=0.082,delay=3.23,damage=7.0},
+    {baseId=3,cap=30,wait=0.092,delay=2.33,damage=8.0},
+    {baseId=3,cap=30,wait=0.08,delay=3.37,damage=8.0},
+    {baseId=3,cap=20,wait=0.18,delay=3.50,damage=17.0},
+    {baseId=3,cap=30,wait=0.083,delay=3.30,damage=8.0},
+    {baseId=3,cap=30,wait=0.09,delay=2.67,damage=9.0},
+    {baseId=3,cap=30,wait=0.075,delay=3.00,damage=6.0},
+    {baseId=3,cap=32,wait=0.08,delay=3.03,damage=7.0},
+    {baseId=3,cap=50,wait=0.067,delay=3.63,damage=6.0},
+    {baseId=3,cap=36,wait=0.066,delay=3.97,damage=6.0},
+    {baseId=1,cap=8,wait=0.24,delay=2.07,damage=26.0},
+    {baseId=1,cap=12,wait=0.16,delay=1.92,damage=12.0},
+    {baseId=1,cap=12,wait=0.13,delay=2.07,damage=11.0},
+    {baseId=1,cap=20,wait=0.07,delay=2.93,damage=6.0},
+    {baseId=1,cap=32,wait=0.071,delay=3.33,damage=6.0},
+    {baseId=3,cap=8,wait=0.2,delay=3.58,damage=15.0},
+    {baseId=3,cap=10,wait=0.34,delay=3.80,damage=38.0},
+    {baseId=3,cap=5,wait=0.77,delay=4.07,damage=75.0},
+    {baseId=3,cap=20,wait=0.3,delay=2.97,damage=24.0},
+    {baseId=3,cap=5,wait=0.6,delay=4.47,damage=62.0},
+    {baseId=3,cap=100,wait=0.084,delay=4.53,damage=7.0},
+    {baseId=3,cap=1,wait=0.75,delay=2.6,damage=45.0}
+];
+xr.profileFor <- function(key) {
+    if(key>=32 && key<32+iwProfiles.len())return iwProfiles[key-32];
+    return key>=0 && key<hl2Profiles.len()?hl2Profiles[key]:null;
+};
 xr.hl2 <- {
     index=0, reserve=0, reload=-1, reloadCount=0, emptyCount=0, warned=false,
-    owner=-1, magazines=[], next=[], mines=[], body=null, previous=null, until=0.0,
+    owner=-1, phases=[], manual=false, token=0, magazines=[], next=[], mines=[], body=null, previous=null, until=0.0,
     armed=false, buttons=0, flag=0x04000000, blocked=false
 };
 
@@ -83,6 +115,7 @@ xr.addWeapon <- function(baseId,vk,tag,title,options=null)
     next.push(p);
     if (!hl2WriteCatalog(next)) return 0;
     hl2Profiles=next;
+    hl2.phases.push(0);
     hl2.magazines.push(p.cap);
     hl2.next.push(0.0);
     return id;
@@ -116,10 +149,13 @@ xr.hl2Reset <- function()
 {
     hl2Stop(("q_World" in ::getroottable()) ? ::q_World : null);
     hl2.owner=-1;
+    hl2.phases.clear();
+    hl2.token=0;
     hl2.magazines.clear();
     hl2.next.clear();
     hl2.mines.clear();
     foreach (profile in hl2Profiles) {
+        hl2.phases.push(0);
         hl2.magazines.push(profile ? profile.cap : 0);
         hl2.next.push(0.0);
     }
@@ -135,6 +171,7 @@ xr.hl2Restore <- function(previous)
     for (local i=14;i<previous.hl2Profiles.len();i++) hl2Profiles.push(clone previous.hl2Profiles[i]);
     hl2.owner=previous.hl2.owner;
     hl2.magazines=clone previous.hl2.magazines;
+    hl2.phases=("phases" in previous.hl2) ? clone previous.hl2.phases : array(hl2Profiles.len(),0);
     hl2.next=clone previous.hl2.next;
     hl2.mines=clone previous.hl2.mines;
     hl2WriteCatalog(hl2Profiles);
@@ -252,7 +289,45 @@ xr.hl2Gravity <- function(world,pc,origin,dir,hold,launch)
 
 // Track local hand travel to exclude locomotion, and world travel to
 // exclude a pure head turn. Sweep the shaft between distinct Touch samples.
-xr.hl2Swing <- function(data,now,origin,view,dir)
+// Sample the shaft radius and the actual bent tip, not only the line
+// travelled between frames. A horizontal swing may start inside a collider.
+xr.hl2Reach <- function(data) {
+    return data.hl2==9 ? 0.5243 : 0.4346;
+};
+xr.hl2Contact <- function(origin,start,dir,up,reach) {
+    local right=dir.Cross(up);
+    if(right.LengthSq()<0.01){
+        up=::fabs(dir.Z)>0.9 ? ::Vector(0,1,0) : ::Vector(0,0,1);
+        right=dir.Cross(up);
+    }
+    right.Normalize();
+    foreach(off in [::Vector(),right*0.065,right*(-0.065),up*0.065,up*(-0.065)]){
+        local hit=meleeRay(start+off,start+off+dir*reach,true);
+        if(!hit)continue;
+        if(hit.oid<0 || !objectVisible(origin,hit.point,hit.oid))return null;
+        return hit;
+    }
+    return null;
+};
+// A trace starting inside an enemy shape can miss it completely. Probe
+// the moving shaft from outside and require a contact on the actual arc.
+xr.hl2Overlap <- function(origin,old,start,end,tip,owner){
+    foreach (p in [start,(start+end)*0.5,end,tip,(old.tip+tip)*0.5]){
+        local ray=p-origin;
+        if(ray.LengthSq()<0.0001)continue;
+        ray.Normalize();
+        local hit=meleeRay(origin,p+ray*0.055,true);
+        if(!hit || hit.oid<0 || hit.oid==owner)continue;
+        local point=hit.point;
+        if(objectDistanceSq(point,start,end)>0.0081 &&
+           objectDistanceSq(point,end,tip)>0.0081 &&
+           objectDistanceSq(point,old.tip,tip)>0.0081 &&
+           objectDistanceSq(point,old.start,start)>0.0081)continue;
+        if(objectVisible(origin,point,hit.oid) && objectVisible(start,point,hit.oid))return hit;
+    }
+    return null;
+};
+xr.hl2Swing <- function(data,now,origin,view,dir,owner,ready)
 {
     local old=hl2.previous;
     hl2.previous=null;
@@ -260,38 +335,54 @@ xr.hl2Swing <- function(data,now,origin,view,dir)
     local hand=data.hands[data.mainHand];
     if (old && old.seq==data.seq) {hl2.previous=old;return null;}
     local start=origin+view.MulByVector(hand.pos);
-    local localEnd=hand.pos+hand.dir*0.62;
-    local tip=start+dir*0.62;
+    local reach=hl2Reach(data);
+    local localUp="up" in hand ? hand.up : ::Vector(0,0,1);
+    local hook=data.hl2==9 ? -0.16256 : 0.0;
+    local localEnd=hand.pos+hand.dir*reach+localUp*hook;
+    local tip=origin+view.MulByVector(localEnd);
     hl2.previous={seq=data.seq,time=now,start=start,tip=tip,origin=origin,
                   localEnd=localEnd,side=data.mainHand};
-    if (!old || old.side!=data.mainHand) return null;
+    if (!ready || !old || old.side!=data.mainHand) return null;
     local dt=now-old.time;
     if (dt<0.001 || dt>0.10) return null;
     local a=view.MulByVector(localEnd-old.localEnd);
     local b=tip-old.tip-(origin-old.origin);
     local speed=a.Length()/dt;
-    if (speed<1.6 || speed>22.0 || b.Length()<1.6*dt || a.Dot(b)<0.6*a.Length()*b.Length())
+    if (speed<0.95 || speed>22.0 || b.Length()<0.95*dt || a.Dot(b)<0.6*a.Length()*b.Length())
         return null;
-    for (local i=0;i<=4;i++) {
-        local t=1.0-i*0.20;
-        local hit=meleeRay(old.start+(old.tip-old.start)*t,start+(tip-start)*t);
-        if (hit && hit.oid>=0 && objectVisible(origin,hit.point,hit.oid)) return hit;
+    local up=view.MulByVector(localUp);
+    local contact=hl2Contact(origin,start,dir,up,reach+0.035);
+    if(contact && contact.oid!=owner)return contact;
+    if(hook!=0.0){
+        contact=meleeRay(start+dir*reach,tip,true);
+        if(contact && contact.oid>=0 && contact.oid!=owner && objectVisible(origin,contact.point,contact.oid)
+           && objectVisible(start,contact.point,contact.oid))return contact;
     }
-    return null;
+    for (local i=0;i<=6;i++) {
+        local t=1.0-i/6.0;
+        local hit=meleeRay(old.start+(old.tip-old.start)*t,start+(tip-start)*t,true);
+        if (hit && hit.oid>=0 && hit.oid!=owner && objectVisible(origin,hit.point,hit.oid)
+            && objectVisible(start,hit.point,hit.oid))return hit;
+    }
+    return hl2Overlap(origin,old,start,start+dir*reach,tip,owner);
 };
 
 xr.hl2Strike <- function(world,pc,hit,dir,id,hand)
 {
-    if (!hit || hit.oid==pc.id) return;
-    objectPulse(hand);
+    if (!hit || hit.oid==pc.id) return false;
     local obj=hit.oid>=0 ? world.GetById(hit.oid) : null;
-    if (!obj || !obj.qm_Activated || !("ApplyDamage" in obj)) return;
-    if (obj.IsOfType(EObjectType.TYPE_AGENT) && (!obj.HasTag("enemy") || obj.IsDying())) return;
+    if (!obj || !obj.qm_Activated || !("ApplyDamage" in obj)) return false;
+    if (obj.IsOfType(EObjectType.TYPE_AGENT) && (!obj.HasTag("enemy") || obj.IsDying())) return false;
+    if ("qm_oidOwner" in obj && obj.qm_oidOwner==pc.id)return false;
+    local entity=::CPhysicsContactInfo.EntityHit(hit.trace);
+    if (::CEntity.IsNull(entity))return false;
+    objectPulse(hand);
     local p=hit.point, f=dir*45.0;
     local impulse=::CForceInfo(EForceType.POINT,f.X,f.Y,f.Z,p.X,p.Y,p.Z,
-        ::CPhysicsContactInfo.EntityHit(hit.trace),::CPhysicsContactInfo.BoneHit(hit.trace));
+        entity,::CPhysicsContactInfo.BoneHit(hit.trace));
     local type=id==12 ? EDamageType.ELECTRICITY : EDamageType.IMPACT_MELEE;
     obj.ApplyDamage(::QDamageInfo(hl2Profiles[id].damage,type,pc.id),impulse,true);
+    return true;
 };
 
 // Invoke a local mod once per accepted trigger. A false result cancels the
@@ -333,17 +424,36 @@ xr.hl2CustomAttack <- function(weapon,owner,start,dir,view,data,spec,alt)
 
 xr.hl2Attack <- function(world,pc,data,origin,view,dir,id,alt,sweep)
 {
-    local spec=hl2Profiles[data.hl2];
+    local spec=profileFor(data.hl2);
     local hand=data.mainHand;
     local start=origin;
     if (!data.flat) {
         start=origin+view.MulByVector(data.hands[hand].pos);
-        if (!objectVisible(origin,start,-2)) return false;
+        if (!objectVisible(origin,start,sweep ? sweep.oid : -2)) return false;
     }
     if (id==9 || id==12) {
-        local hit=sweep ? sweep : meleeRay(start,start+dir*(data.flat ? 1.65 : 0.75));
+        local hit=sweep;
+        if(!hit && data.flat)hit=meleeRay(start,start+dir*1.65);
+        if(!hit && !data.flat){
+            local h=data.hands[hand],up="up" in h ? view.MulByVector(h.up) : ::Vector(0,0,1);
+            // Trigger attacks use the controller pointer, even with the
+            // grip upright. Limit reach and recheck visibility at contact.
+            local thrust="aim" in data && data.aim ? view.MulByVector(data.aim) : dir;
+            hit=hl2Contact(origin,start,thrust,up,1.15);
+            if(!hit)hit=hl2Contact(origin,start,dir,up,hl2Reach(data)+0.05);
+            if(hit)dir=thrust;
+        }
         hl2Strike(world,pc,hit,dir,id,hand);
         return true;
+    }
+    if(!data.flat && "laser" in data && id<=7){
+        local h=data.hands[hand],right=h.dir.Cross(h.up);
+        if(right.LengthSq()<0.1)return false;
+        right.Normalize();
+        local up=right.Cross(h.dir);
+        local tip=start+view.MulByVector(right*data.laser.X+h.dir*data.laser.Y+up*data.laser.Z);
+        if(!objectVisible(start,tip,-2) || !objectVisible(origin,tip,-2))return false;
+        start=tip;
     }
     if (id==11) {
         // There are no antlions in Redux. Use its native positional alarm
@@ -366,11 +476,12 @@ xr.hl2Attack <- function(world,pc,data,origin,view,dir,id,alt,sweep)
         if (alt) return count>0;
         if (count>=3) return false;
     }
+    if (data.hl2==56) return hl2Projectile(weapon,start,dir,3,true,spec.damage);
     if (id==7 || id==8 || id==13 || id==4 || (id==3 && alt))
         return hl2Projectile(weapon,start,dir,id,alt,spec.damage);
-    if (id==5) {
+    if (id==5 || data.hl2==50) {
         local q=gripOrientation(dir,::Vector(0,0,1));
-        local count=alt ? 12 : 7;
+        local count=data.hl2==50 ? 6 : alt ? 12 : 7;
         for (local i=0;i<count;i++) {
             local angle=i*2.39996323;
             local spread=::sqrt(i.tofloat()/count)*(alt ? 0.13 : 0.095);
@@ -398,13 +509,35 @@ xr.hl2Display <- function(stats,pool,spec)
 xr.hl2Reload <- function(now)
 {
     hl2.reload=0;
-    hl2.until=now+hl2Profiles[hl2.index].delay;
+    hl2.until=now+profileFor(hl2.index).delay;
     hl2.reloadCount++;
+};
+
+// 0 ready, 1 magazine removed / cylinder open, 2 cycle or close.
+// The echoed token makes an operation idempotent across repeated file samples.
+xr.handLoad <- function(key,id,cmd,stats,pool,spec)
+{
+    local h=hl2, phase=h.phases[key], token=cmd & 128, action=cmd & 112;
+    if (!action || token==h.token) return;
+    h.token=token;
+    if (action==16 && id<=4 && phase!=1) {
+        h.magazines[key]=0;
+        h.phases[key]=1;
+    } else if (action==32 && h.reserve>0 && ammo<spec.cap &&
+               ((id<=4 && phase==1) || id>=5)) {
+        local n=spec.cap-ammo;
+        if (n>h.reserve) n=h.reserve;
+        if (id==5) n=1;
+        h.magazines[key]=ammo+n;
+        h.phases[key]=(id<=3 || (id==5 && (phase==2 || !ammo))) ? 2 : 0;
+        h.reloadCount++;
+    } else if (action==64 && ((phase==2 && ammo>0) || (id==2 && phase==1))) h.phases[key]=0;
+    hl2Display(stats,pool,spec);
 };
 
 xr.hl2Update <- function(world,pc,data,now)
 {
-    local key=data.hl2, h=hl2, spec=hl2Profiles[key];
+    local key=data.hl2, h=hl2, spec=profileFor(key);
     // Reuse the base firing mode and reserve pool, but key the clip, cooldown
     // and reload by the add-on ID so two variants never share a magazine.
     local id=("baseId" in spec) ? spec.baseId : key;
@@ -420,6 +553,10 @@ xr.hl2Update <- function(world,pc,data,now)
     if (h.owner!=pc.id) {
         hl2Reset();
         h.owner=pc.id;
+    }
+    while(h.phases.len()<=key){
+        local p=profileFor(h.phases.len());
+        h.phases.push(0);h.magazines.push(p?p.cap:0);h.next.push(0.0);
     }
     if (h.index!=key || !eq.visual || eq.visual.id!=weapon.GetId() || eq.visual.entity!=entity.GetId()) {
         releaseFire(world);
@@ -452,11 +589,23 @@ xr.hl2Update <- function(world,pc,data,now)
         h.reload=-1;
         return true;
     }
-    local buttons=data.hl2Buttons;
+    local manual=!data.flat && id<=7 && (data.hl2Buttons & 8);
+    local buttons=data.hl2Buttons & 7;
+    h.manual=manual ? true : false;
+    if (manual) h.reload=-1;
+    else if (data.flat) h.phases[key]=0;
     if (!buttons) h.armed=true;
     if (!h.armed) return true;
     local press=buttons & ~h.buttons;
     h.buttons=buttons;
+    if (manual && (data.hl2Buttons & 112)) {
+        handLoad(key,id,data.hl2Buttons,stats,pool,spec);
+        return true;
+    }
+    if (!data.flat && h.phases[key]!=0) {
+        if (press & 3) h.emptyCount++;
+        return true;
+    }
     local origin=::Vector(world.qm_CachedCameraPos);
     local view=::Quaternion(world.qm_CachedCameraOrientation);
     local axis=data.flat ? ::Vector(0,1,0) : data.hands[data.mainHand].dir;
@@ -475,9 +624,9 @@ xr.hl2Update <- function(world,pc,data,now)
         }
         return true;
     }
-    local sweep=(id==9 || id==12) ? hl2Swing(data,now,origin,view,dir) : null;
-    local alt=(press & 2) && ("attack" in spec || id==3 || id==4 || id==5 || id==8 || id==13);
-    local primary=(press & 1) || ((buttons & 1) && (id==3 || id==4 || id==9 || id==12)) || sweep;
+    local sweep=(id==9 || id==12) ? hl2Swing(data,now,origin,view,dir,pc.id,ready) : null;
+    local alt=key<32 && (press & 2) && ("attack" in spec || id==3 || id==4 || id==5 || id==8 || id==13);
+    local primary=(press & 1) || ((buttons & 1) && (key==48 || key==49 || (id==3 && key!=38 && key!=56 && (key<51 || key>54)) || id==4 || id==9 || id==12)) || sweep;
     local special=alt && (id==3 || id==4 || id==13);
     if (h.reload>=0) {
         if ((id==5 && ammo && (primary || alt)) || special) {
@@ -501,7 +650,7 @@ xr.hl2Update <- function(world,pc,data,now)
         }
     }
     if (!ready) return true;
-    if (!special && spec.cap && h.reserve && ammo<spec.cap &&
+    if (!manual && !special && spec.cap && h.reserve && ammo<spec.cap &&
         ((press & 4) || !ammo)) {
         hl2Reload(now);
         return true;
@@ -523,6 +672,7 @@ xr.hl2Update <- function(world,pc,data,now)
     if (cost) {
         if (!actor.IsImmortal()) stats.SubFrom(pool,cost);
         if (!special) h.magazines[key]=ammo-cost;
+        if (manual && id==5) h.phases[key]=2;
         hl2Display(stats,pool,spec);
     }
     return true;
@@ -530,8 +680,10 @@ xr.hl2Update <- function(world,pc,data,now)
 
 xr.hl2Game <- function(world,pc,data,now)
 {
-    if (!data || !("hl2" in data) || data.hl2<=0 || data.hl2>=hl2Profiles.len() ||
-        !("hl2Buttons" in data) || data.hl2Buttons<0 || data.hl2Buttons>7 || !("flat" in data)) {
+    if (!data || !("hl2" in data) || data.hl2<=0 || !profileFor(data.hl2) ||
+        !("hl2Buttons" in data) || data.hl2Buttons<0 || !("flat" in data) ||
+        data.hl2Buttons>(data.flat ? 7 : 255) ||
+        (data.hl2Buttons>7 && !(data.hl2Buttons & 8))) {
         hl2Stop(world);
         return false;
     }

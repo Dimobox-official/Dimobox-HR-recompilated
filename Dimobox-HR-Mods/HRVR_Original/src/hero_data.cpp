@@ -209,12 +209,20 @@ void readHands(HeroData& out, const Archives& archives, const Bytes& mesh, const
             if (b >= 0 && b < 256) keep[b] = uint8_t(1 << side);
             else if (required) throw std::runtime_error("Missing joint " + prefix + name);
         };
+        for (const char* name : {"UpLeg","Leg","Foot","ToeBase","HipsRoll","KneeRoll","ThighRoll"}) {
+            int b = out.bone(prefix + name);
+            if (b >= 0 && b < 256) keep[b] |= 4;
+        }
         mark("Hand", true);
         mark("HandRoll", false);
         mark("ForeArmAuxRoll2", false);
         for (const char* digit : {"Thumb", "Index", "Middle", "Ring", "Pinky"})
             for (int j = 1; j <= 3; ++j) mark(std::string("Hand") + digit + std::to_string(j), true);
     }
+    int spine = out.bone("Spine");
+    if (spine >= 0 && spine < 256) keep[spine] |= 4;
+    int pelvis = out.bone("Hips");
+    if (pelvis >= 0 && pelvis < 256) keep[pelvis] |= 4;
     std::vector<uint8_t> sideMask(n);
     for (size_t i = 0; i < n; ++i)
         for (int k = 0; k < 4; ++k)
@@ -226,16 +234,19 @@ void readHands(HeroData& out, const Archives& archives, const Bytes& mesh, const
         if (part.name.rfind("xray", 0) == 0 || part.name.find(':') != std::string::npos) continue;
         const uint32_t textureId = uint32_t(out.dds.size());
         const size_t start = out.indices.size();
-        for (int side : {0, 1}) {
+        for (int side : {0, 1, 2}) {
             const uint32_t first = uint32_t(out.indices.size());
             for (uint32_t t = part.first; t < part.first + part.count; t += 3) {
                 const int mask = sideMask[idx[t]] | sideMask[idx[t+1]] | sideMask[idx[t+2]];
                 if (!(mask & (1 << side))) continue;
+                if (side == 2 && std::max({v[idx[t]].p[2],v[idx[t+1]].p[2],v[idx[t+2]].p[2]}) > 1.285f) continue;
                 for (int k = 0; k < 3; ++k) {
                     auto j = idx[t+k];
                     if (remap[j] < 0) {
                         remap[j] = int(out.vertices.size());
                         out.vertices.push_back(v[j]);
+                        // Recede the upper edge under the headset so the waist has no visible opening.
+                        if (side == 2) out.vertices.back().p[1] += .78f*std::max(0.f,v[j].p[2]-1.f);
                     }
                     out.indices.push_back(uint16_t(remap[j]));
                 }
@@ -252,7 +263,7 @@ void readHands(HeroData& out, const Archives& archives, const Bytes& mesh, const
         out.emission.push_back(texture(archives, part.emission));
         out.specular.push_back(texture(archives, part.specular));
     }
-    if (sides != 3) throw std::runtime_error("Missing player hand geometry");
+    if ((sides & 3) != 3) throw std::runtime_error("Missing player hand geometry");
 }
 } // namespace
 

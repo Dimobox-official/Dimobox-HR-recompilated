@@ -81,6 +81,7 @@ Varying vs(float3 p:POSITION,float3 n:NORMAL,float2 uv:TEXCOORD) {
 
 Texture2D metal:register(t0),bump:register(t1),specular:register(t2);
 Texture2D emission:register(t3),gradient:register(t4),electric:register(t5);
+Texture2D<float4> roomLight:register(t7);
 SamplerState detail:register(s0);
 float4 ps(Varying i):SV_Target {
     float2 uv=i.uv;
@@ -108,6 +109,8 @@ float4 ps(Varying i):SV_Target {
         float3 sky=lerp(float3(.04,.04,.055),float3(.27,.38,.53),smoothstep(-.4,.65,r.y));
         rgb=base*(.53+.85*nl+.48*nv);
         rgb+=spec*(sky*(.3+.7*pow(1-nv,3))+glint*1.35);
+        float4 roomTint=roomLight.Load(int3(0,0,0));
+        if(roomTint.a>.5)rgb*=roomTint.rgb;
         rgb+=emission.Sample(detail,uv).rgb*2;
     } else if(layer<1.5) {
         float3 tint=float3(.145098,.505882,.686275);

@@ -12,7 +12,7 @@ struct HeroData {
     };
     struct Group {
         uint32_t first, count, texture;  // index range and diffuse DDS index
-        int side;                       // 0 left, 1 right, -1 rigid
+        int side;                       // 0 left, 1 right, 2 lower body, -1 rigid
         enum Surface { Solid, Core, Edge, Gradient } surface = Solid;
     };
     Skeleton sk;

@@ -107,6 +107,7 @@ STUB(EnumerateSwapchainFormats,XrSession,uint32_t cap,uint32_t* n,int64_t* out) 
 }
 STUB(CreateSwapchain,XrSession,const XrSwapchainCreateInfo* info,XrSwapchain* out) {
     REQUIRE(info->format==fmt && info->width==W && info->height==H);
+    REQUIRE(info->usageFlags&XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT);
     *out=id<XrSwapchain>(++f.chains); eye(*out).texture=texture(fmt); return XR_SUCCESS;
 }
 STUB(EnumerateSwapchainImages,XrSwapchain chain,uint32_t cap,uint32_t* n,XrSwapchainImageBaseHeader* out) {
@@ -291,7 +292,41 @@ int main() {
     REQUIRE(f.pulses==1 && f.stops==1);
     f.timeout=true;
     hands.wheel=true;hands.modeMask=31;hands.slot=1;hands.modeSelected=2;hands.modeCurrent=1;
+    auto monitor=texture();
+    stereo.mirrorTarget(monitor.Get());
+    // The test runtime locates both eyes at Y zero. Put the gloves and
+    // controller overlay inside the frustum before comparing their RGB.
+    for(int i=0;i<2;++i){
+        frame.hand[i].grip={{i?.12f:-.12f,-.07f,-.39f},{0,0,0,1},true};
+        frame.hand[i].aim=frame.hand[i].grip;
+    }
+    hands.health=82;hands.drawGun=true;hands.hl2Weapon=1;hands.shotAge=.01f;
+    hands.menuBeamStart={.02f,-.07f,-.5f};hands.menuBeamEnd={.38f,.22f,-.85f};
     xr.end(&stereo,params,&gloves,&frame,&hands);
+    stereo.mirrorTarget(nullptr);
+    auto pixels=[&](ID3D11Texture2D* source) {
+        D3D11_TEXTURE2D_DESC d{};source->GetDesc(&d);
+        d.BindFlags=0;d.Usage=D3D11_USAGE_STAGING;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> stage; ComPtr<ID3D11DeviceContext> ctx;
+        device->GetImmediateContext(&ctx);
+        REQUIRE(SUCCEEDED(device->CreateTexture2D(&d,nullptr,&stage)));
+        ctx->CopyResource(stage.Get(),source);
+        D3D11_MAPPED_SUBRESOURCE map{};
+        REQUIRE(SUCCEEDED(ctx->Map(stage.Get(),0,D3D11_MAP_READ,0,&map)));
+        std::vector<unsigned char> data;
+        for(unsigned y=0;y<H;y++)for(unsigned x=0;x<W;x++)for(unsigned k=0;k<3;k++)
+            data.push_back(static_cast<unsigned char*>(map.pData)[map.RowPitch*y+4*x+k]);
+        ctx->Unmap(stage.Get(),0);
+        return data;
+    };
+    auto desktop=pixels(monitor.Get()),eyePixels=pixels(eyes[1].texture.Get());
+    unsigned lit=0;
+    for(size_t k=0;k<desktop.size();++k) {
+        REQUIRE(std::abs(int(desktop[k])-int(eyePixels[k]))<=1);
+        lit+=desktop[k]>60;
+    }
+    REQUIRE(lit>12);
+    std::printf("Mirror matched final XR eye with overlay (%u lit channels)\n",lit);
     REQUIRE(f.acquired==2 && f.waited==3 && f.released==2 && f.submitted==1);
 
     auto skipped = [&]() {
@@ -317,11 +352,25 @@ int main() {
     f.event=XR_SESSION_STATE_READY;
     REQUIRE(xr.begin(frame) && frame.render);
     xr.end();
+    xr.recentered=false;
+    f.event=XR_SESSION_STATE_FOCUSED;
+    REQUIRE(xr.begin(frame) && xr.focused() && xr.recentered && frame.render);
+    REQUIRE(frame.head.ok && frame.hand[0].grip.ok && frame.hand[1].aim.ok && f.syncs==syncs+1);
+    xr.end();
     f.event=XR_SESSION_STATE_LOSS_PENDING;
-    REQUIRE(!xr.begin(frame) && xr.ended());
+    REQUIRE(!xr.begin(frame) && xr.ended() && !xr.exiting());
     xr.shutdown(); xr.shutdown(); f.clean();
     std::printf("Session WARP: %d balanced frames, %d stereo submissions, %d image releases\n",
                 f.ends,f.submitted,f.released);
+    f={}; REQUIRE(xr.init(device.Get(),1));
+    f.event=XR_SESSION_STATE_EXITING;
+    REQUIRE(!xr.begin(frame) && xr.ended() && xr.exiting());
+    xr.shutdown();f.clean();
+    f={}; REQUIRE(xr.init(device.Get(),1) && !xr.exiting() && !xr.ended());
+    f.event=XR_SESSION_STATE_READY; REQUIRE(xr.begin(frame));xr.end();
+    f.event=XR_SESSION_STATE_FOCUSED; REQUIRE(xr.begin(frame) && xr.focused());
+    xr.end();xr.shutdown();f.clean();
+    std::puts("Session reconnect after loss and explicit exit passed");
 
     for (int mode=0; mode<3; ++mode) {
         f={}; REQUIRE(xr.init(device.Get(),1));

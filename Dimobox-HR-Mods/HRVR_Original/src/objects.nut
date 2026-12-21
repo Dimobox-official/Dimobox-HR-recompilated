@@ -167,10 +167,27 @@ xr.objectStep <- function(world, pc, data, now, i)
     s.trigger = h.trigger; s.grip = h.grab;
     local other = objectHands[1-i];
     local exclude = other ? other.held : null;
-    if (!s.held && free && press && !h.fist)
+    if (!s.held && free && h.grab && !h.fist && (press || ("retry" in s && now>=s.retry)))
     {
         // A squeeze just before a punch should not pull in a distant prop.
-        s.held = objectFind(world, pc, origin, palm, palm, palm, 0.13, exclude);
+        s.retry <- now+0.065;
+        local tip=palm+view.MulByVector(h.dir)*0.28;
+        s.held = objectFind(world, pc, origin, palm, tip, tip, 0.16, exclude);
+        // Prefer surface contact on larger objects, whose centre can lie
+        // well beyond the fingers. Resolve the body again on every tick.
+        if(!s.held) {
+            local hit=meleeRay(palm,tip);
+            if(hit && hit.oid>=0 && hit.oid!=pc.id && objectVisible(origin,hit.point,hit.oid)){
+                local e=::CPhysicsContactInfo.EntityHit(hit.trace);
+                if(!::CEntity.IsNull(e)){
+                    local ref={oid=hit.oid,id=e.GetId()};
+                    if((!exclude || ref.id!=exclude.id) && objectBody(world,ref)){
+                        local mass=::CEntity.GetMass(ref.id,-1);
+                        if(mass>0 && mass<=25.0)s.held=ref;
+                    }
+                }
+            }
+        }
         if (s.held) objectPulse(i);
     }
     if (s.held)

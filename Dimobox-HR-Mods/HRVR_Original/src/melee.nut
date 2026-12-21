@@ -3,11 +3,12 @@
 xr.bladeStop <- 1.0;
 xr.meleeWarned <- false;
 
-xr.meleeRay <- function(a,b)
+xr.meleeRay <- function(a,b,actors=false)
 {
     if (a.DistanceSq(b) < 0.000001) return null;
     local hit = ::QPhysic.Trace(a.X,a.Y,a.Z,b.X,b.Y,b.Z,
-        EPhysicsLayer.All_LevelGeometryAndCreatures | EPhysicsLayer.EPL_LevelStaticObstacles,true);
+        EPhysicsLayer.All_LevelGeometryAndCreatures | EPhysicsLayer.EPL_LevelStaticObstacles |
+        (actors ? EPhysicsLayer.EPL_Character : 0),true);
     if (!hit.Hit) return null;
     return { trace=hit, oid=::CPhysicsContactInfo.OIDHit(hit),
              point=::Vector(::CPhysicsContactInfo.HitPos(hit)) };

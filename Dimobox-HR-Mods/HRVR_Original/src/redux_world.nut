@@ -497,6 +497,13 @@ xr.reduxDriveView <- function(v,q,data)
     v.camera={id=c.GetId(),parentId=parentId,base=base,last=target};
 };
 
+// Redux hovercraft are authored nose-first along local -Y. Keep the
+// controller, camera and collision traces in the player's +Y basis.
+xr.reduxHullOrientation <- function(forward)
+{
+    return ::Quaternion.CreateLookAtQuaternion(forward*(-1.0));
+};
+
 xr.reduxDrive <- function(world,pc,data,now)
 {
     local v=redux.vehicle;
@@ -548,7 +555,7 @@ xr.reduxDrive <- function(world,pc,data,now)
             p=dest;
         } else v.speed=::Vector();
     }
-    car.SetPositionAndOrientation(p+::Vector(0,0,0.40),::Quaternion.CreateLookAtQuaternion(v.face));
+    car.SetPositionAndOrientation(p+::Vector(0,0,0.40),reduxHullOrientation(v.face));
     reduxDriveView(v,q,data);
     reduxDriverVisibility(world,v,true);
 };
@@ -572,7 +579,7 @@ xr.reduxRide <- function(world,pc,action)
     // Load the authored vehicle hull without traffic alarms, explosions,
     // or scripts tied to campaign objectives.
     local car=tm.CreateFromTemplate("placeable",{
-        Position=p+::Vector(0,0,0.40),Orientation=::Quaternion.CreateLookAtQuaternion(face),
+        Position=p+::Vector(0,0,0.40),Orientation=reduxHullOrientation(face),
         Mesh=model.Mesh,Physic=model.Physic,Pin=true,Immortal=true,NotSaveable=true,
         CollisionGroup={colGroup=EPhysicsLayer.EPL_NoCollisions,colGroupLR=EPhysicsLayer.EPL_NoCollisions}
     });
