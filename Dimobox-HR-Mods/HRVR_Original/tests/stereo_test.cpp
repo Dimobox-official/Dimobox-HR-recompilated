@@ -154,6 +154,40 @@ int main(int argc,char** argv) {
     ctx->RSSetViewports(1, &sentinel);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
     check(!stereo.draw(dest.Get(), fmt, eye), "reject missing capture");
+    check(!stereo.updateFlatLight(),"no flat light without capture");
+    {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width=desc.Height=desc.ArraySize=desc.MipLevels=desc.SampleDesc.Count=1;
+        desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> light;
+        check(SUCCEEDED(device->CreateTexture2D(&desc,nullptr,&light)),"light staging");
+        auto channel=[&](int index){
+            ComPtr<ID3D11Resource> resource;
+            stereo.sceneLight()->GetResource(&resource);
+            ctx->CopyResource(light.Get(),resource.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            check(SUCCEEDED(ctx->Map(light.Get(),0,D3D11_MAP_READ,0,&mapped)),"read light");
+            auto bits=static_cast<unsigned short*>(mapped.pData)[index];
+            ctx->Unmap(light.Get(),0);
+            return bits; // positive binary16 values sort by their bit patterns
+        };
+        std::vector<unsigned> pixels(W*H,0xff000000);
+        auto dark=texture(DXGI_FORMAT_R8G8B8A8_UNORM,D3D11_BIND_RENDER_TARGET,pixels.data());
+        check(stereo.capture(dark.Get(),nullptr) && stereo.updateFlatLight(),"flat dark scene");
+        auto low=channel(0);
+        check(low<0x3c00 && low>0 && channel(3)==0x3c00,"darkening, valid alpha");
+        check(stereo.updateFlatLight() && channel(0)==low,"no second adaptation in same frame");
+        std::fill(pixels.begin(),pixels.end(),0xff0000ff);
+        auto warm=texture(DXGI_FORMAT_R8G8B8A8_UNORM,D3D11_BIND_RENDER_TARGET,pixels.data());
+        check(stereo.capture(warm.Get(),nullptr) && stereo.updateFlatLight(),"warm flat scene");
+        check(channel(0)>channel(2),"warm tint on PC");
+        unsigned red=channel(0);
+        check(stereo.capture(warm.Get(),nullptr),"warm VR capture");
+        draw(1);check(channel(0)>red,"VR adaptation");
+        red=channel(0);draw(-1);check(channel(0)==red,"both eyes share light");
+        std::puts("Scene lighting WARP passed for dark and red PC frames, both VR eyes");
+    }
     check(stereo.capture(source.Get(), nullptr), "mono capture");
     int mono = draw(1);
     check(mono == draw(-1) && std::abs(mono - 128) <= 1, "mono and sRGB round trip");

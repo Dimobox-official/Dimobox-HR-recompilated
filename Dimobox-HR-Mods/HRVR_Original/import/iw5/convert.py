@@ -63,7 +63,8 @@ def group(model,accessory=False):
         verts=[]
         if inline(a+40):
             for x in range(v):
-                xx,yy,zz,tu,tv,nx,ny,nz=u('<3f8x2e3B',b,d+x*32)
+                # IW5 stores the two texture coordinates as little-endian V, U.
+                xx,yy,zz,tv,tu,nx,ny,nz=u('<3f8x2e3B',b,d+x*32)
                 if not all(abs(s)<1024 for s in (xx,yy,zz,tu,tv)):raise ValueError('invalid vertex')
                 verts.append((-yy*.0254,zz*.0254,-xx*.0254,(127-ny)/127,(nz-127)/127,(127-nx)/127,tu,tv))
             d+=32*v
@@ -93,8 +94,21 @@ def texture(name):
     data=imgs[key].read(key)
     kind,_,w,h=u('<BBHH',data,8)
     if data[:4]!=b'IWi\x08' or kind not in (11,13) or w*h>4096**2:raise ValueError('texture '+str(kind))
-    size=w*h//(2 if kind==11 else 1)
-    return pack('<III',w,h,13 if kind==11 else 15)+data[-size:]
+    # The IWI file ends in the highest resolution image. Preserve the
+    # authored smaller levels so distant surfaces do not sparkle in VR.
+    levels=[]
+    end=len(data)
+    x,y=w,h
+    while x>=4 and y>=4:
+        size=x*y//(2 if kind==11 else 1)
+        if x%4 or y%4 or end-size<32:raise ValueError('invalid mip chain '+key)
+        if len(levels)<4 and u('<I',data,16+4*len(levels))[0]!=end:
+            raise ValueError('unexpected mip offset '+key)
+        levels.append(data[end-size:end])
+        end-=size
+        x//=2;y//=2
+    if not levels:raise ValueError('empty texture '+key)
+    return pack('<4I',w,h,13 if kind==11 else 15,len(levels))+b''.join(levels)
 
 def anim_track(name):
     """Sample IW5's short-key viewmodel tracks into rigid poses at the authored frame rate."""
@@ -333,7 +347,7 @@ def convert(mw,out,cache):
     prepare(mw,cache)
     rows=guns.splitlines()
     with out.open('wb') as stream:
-        stream.write(pack('<4sI',b'IW53',len(rows)))
+        stream.write(pack('<4sI',b'IW54',len(rows)))
         stream.write(chunk(fittings()))
         for row in rows:stream.write(assemble(row))
     b.close();audio.close()

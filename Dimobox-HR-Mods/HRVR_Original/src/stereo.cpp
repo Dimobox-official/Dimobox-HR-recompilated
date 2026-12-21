@@ -385,6 +385,18 @@ struct Stereo::State {
     float sharpness = 0;
     int depthRecovery = 0;
 
+    // The light texture starts opaque. Blending smooths RGB while preserving
+    // alpha as the shader's valid-light flag, once per captured scene.
+    void recordLight(ID3D11DeviceContext* ctx) {
+        D3D11_VIEWPORT pixel{0,0,1,1,0,1};
+        ctx->OMSetRenderTargets(1,lightTarget.GetAddressOf(),nullptr);
+        ctx->RSSetViewports(1,&pixel);
+        ctx->OMSetBlendState(adapt.Get(),nullptr,~0u);
+        ctx->PSSetShader(room.Get(),nullptr,0);
+        ctx->Draw(3,0);
+        updateLight=false;
+    }
+
     bool copyDepth(ID3D11ShaderResourceView* source) {
         if (!source) return false;
         D3D11_SHADER_RESOURCE_VIEW_DESC vd;
@@ -489,6 +501,24 @@ bool Stereo::capture(ID3D11Texture2D* color, ID3D11ShaderResourceView* depth) {
     }
     s.updateLight=true;
     s.captured = true;
+    return true;
+}
+
+bool Stereo::updateFlatLight() {
+    if(!state_ || !state_->captured)return false;
+    auto& s=*state_;
+    if(!s.updateLight)return true;
+    // Flat mode has no eye pass. Reuse the pre-weapon snapshot for optics
+    // and sample it before any viewmodel, hands, or muzzle flash are drawn.
+    auto* ctx=s.commands.Get();
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(s.vs.Get(),nullptr,0);
+    ctx->PSSetShaderResources(0,1,s.color.view.GetAddressOf());
+    ctx->PSSetSamplers(0,1,s.linear.GetAddressOf());
+    s.recordLight(ctx);
+    ComPtr<ID3D11CommandList> list;
+    if(!ok(ctx->FinishCommandList(FALSE,&list),"finish flat lighting"))return false;
+    s.immediate->ExecuteCommandList(list.Get(),TRUE);
     return true;
 }
 
@@ -607,13 +637,7 @@ bool Stereo::draw(ID3D11Texture2D* dest, DXGI_FORMAT format, const EyeView& eye)
     ctx->PSSetConstantBuffers(0, 1, s.constants.GetAddressOf());
     ctx->Draw(3, 0);
     if(s.updateLight && !eye.menu && !eye.mirror){
-        D3D11_VIEWPORT pixel{0,0,1,1,0,1};
-        ctx->OMSetRenderTargets(1,s.lightTarget.GetAddressOf(),nullptr);
-        ctx->RSSetViewports(1,&pixel);
-        ctx->OMSetBlendState(s.adapt.Get(),nullptr,~0u);
-        ctx->PSSetShader(s.room.Get(),nullptr,0);
-        ctx->Draw(3,0);
-        s.updateLight=false;
+        s.recordLight(ctx);
     }
     ComPtr<ID3D11CommandList> list;
     if (!ok(ctx->FinishCommandList(FALSE, &list), "finish eye")) return false;

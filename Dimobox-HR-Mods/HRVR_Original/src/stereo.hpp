@@ -55,6 +55,7 @@ public:
     void mirrorTarget(ID3D11Texture2D* target,bool pair=false){ monitor_=target;pair_=pair; }
     bool mirrorPair()const{return pair_;}
     bool mirrorEye(ID3D11Texture2D* eye,DXGI_FORMAT format,int side=-1);
+    bool updateFlatLight();
     ID3D11ShaderResourceView* sceneLight() const;
     bool hasDepth() const;
     void shutdown();

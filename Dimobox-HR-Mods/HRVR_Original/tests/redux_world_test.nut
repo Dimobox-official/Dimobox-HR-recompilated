@@ -50,11 +50,18 @@
  ::q_Templates <- {
    id=200,HasTemplate=function(n){return n!="missing";},GetTemplateFile=function(n){return null;},
    CreateFlattenTemplate=function(n) {
+     if (n=="zombie_redux") return {Type=1,Model="m_zombie_redux",AIDefaults={StandByAnimations=["idle"]}};
+     if (n=="zombie_spitter_2") return {Type=1,Model="m_zombie_fast",Stats={HP=100},
+       Speed=1.2,AIDefaults={HasSpit=true},Equipment={W1={item="w_zombie"}}};
+     if (n=="zombie_suicider_1") return {Type=1,Model="m_zombie_slow",Stats={HP=75},
+       Speed=null,AIDefaults={HasSuicide=true},Equipment=null,Objects=["test_barrel"],
+       Private={SuicideRange=6},Events={},CrawlingAI={}};
+     if (n=="m_empty") return {Type=4,EntityType=3,Model=null,Mesh=""};
      if (n=="chest01") return {Type=13,Mesh="chest",Physic="chest",Model=null,Skeleton="chest_skeleton",BlendTreeDefinition={}};
-     if (n=="m_native" || n=="m_broken") return {Type=4,EntityType=3,Model=null,
-       Mesh=n=="m_native" ? ["actor"] : ["actor","missing"],Skeleton="actor",Ragdoll="actor"};
+     if (n=="m_native" || n=="m_broken" || n=="m_zombie_redux") return {Type=4,EntityType=3,Model=null,
+       Mesh=n!="m_broken" ? ["actor"] : ["actor","missing"],Skeleton="actor",Ragdoll="actor"};
      if (n=="dlc_trooper_melee") return {Type=1,IsPlayer=false,Model="m_broken"};
-     local npc=n.find("dlc_")==0 || n=="construction_ranged" || n=="gorilla_grenadier_jet_1";
+     local npc=n=="gorilla_melee_test" || n.find("dlc_")==0 || n=="construction_ranged" || n=="gorilla_grenadier_jet_1";
      local ty=npc ? 1 : 2;
      return {Type=ty,Physic="physic",Model=npc ? "m_native" : null,Mesh="mesh",IsPlayer=false,IsFlyer=n.find("bird")!=null,Radius=0.4,
              DieIfNoNavMesh=true};
@@ -134,11 +141,25 @@
  };
  ::q_Templates.qm_LazyScriptsLoading <- false;
  ::q_Templates.qm_mapFiles <- {chest01="scripts/collectable/chest01.nut",barrel="scripts/placeables/barrel.nut"};
- ::q_Templates.qm_mapLevelFiles <- {dlc_bird_saw_1="scripts/creature/dlc_bird_saw_1.nut"};
+ ::q_Templates.qm_mapLevelFiles <- {dlc_bird_saw_1="scripts/creature/dlc_bird_saw_1.nut",
+     chick_test_01_a="scripts/placeables/chick_test_01_a.nut",gorilla_melee_test="scripts/creature/gorilla_melee_test.nut"};
  bridge.catalogRefresh(w,3.0);
  ::QFileWriter=oldWriter;
- assert(written.text=="1 3\nProps\tbarrel\nUnavailable\tchest01\nEnemies\tdlc_bird_saw_1\nend\n");
- assert(bridge.reduxCatalog[1]=="chest01" && bridge.reduxGroups[2]=="Enemies");
+ assert(written.text=="1 5\nProps\tbarrel\nUnavailable\tchest01\nCut\tchick_test_01_a\nEnemies\tdlc_bird_saw_1\nCut\tgorilla_melee_test\nend\n");
+ assert(bridge.reduxCatalog[1]=="chest01" && bridge.reduxGroups[3]=="Enemies");
+ assert(bridge.reduxSpawnError({Type=1,Model="m_broken"},"gorilla_melee_test")=="missing mesh");
+ assert(bridge.reduxSpawnError({Type=1,Model="m_empty"},"gorilla_melee_test")=="missing mesh");
+ assert(bridge.reduxSpawnError({Type=1,Model=null},"gorilla_melee_test")=="invalid model");
+ assert(bridge.reduxSpawnError({Type=1,Model="m_native"},"chick_test_01_a")=="unverified arena AI");
+ local spit=bridge.reduxTemplate("zombie_spitter_2");
+ assert(spit.Model=="m_zombie_redux" && spit.Stats.HP==100 && spit.Speed>1.1);
+ assert(spit.Equipment.W1.item=="w_zombie" && spit.AIDefaults.HasSpit);
+ assert(spit.AIDefaults.StandByAnimations[0]=="idle");
+ assert(!bridge.reduxSpawnError(spit,"zombie_spitter_2"));
+ local bomb=bridge.reduxTemplate("zombie_suicider_1");
+ assert(bomb.AIDefaults.HasSuicide && bomb.Objects[0]=="test_barrel" && bomb.Private.SuicideRange==6);
+ assert(!("HasSpit" in bomb.AIDefaults) && !("HasSuicide" in spit.AIDefaults));
+ assert(bridge.reduxSpawnError(bomb,"zombie_suicider")=="unverified arena AI");
  bridge.reduxCatalog <- ["m_native","missing"];
  run(100);run(101,2);run(102,2);
  assert(box.objects.len()==1 && w.objs[206].t.Model=="m_native");

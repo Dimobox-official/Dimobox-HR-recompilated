@@ -96,7 +96,7 @@ struct Bridge {
         mirror=GetPrivateProfileIntW(L"VR",L"MirrorEye",1,L".\\DimoboxVR.ini");
         controls.motion.eyeCm=std::clamp(int(GetPrivateProfileIntW(L"VR",L"EyeHeightCm",185,L".\\DimoboxVR.ini")),140,205);
         mod=mods::enabled();flat=mod && !preview && GetEnvironmentVariableW(L"DIMOBOX_MOD_FLAT",nullptr,0)>0;
-        vrLog("Dimobox Redux 0.6.14  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
+        vrLog("Dimobox Redux 0.6.15  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
         if(!flat) vrLog("VR standing eyes=%d cm, vertical FOV=%.1f",
                          controls.motion.eyeCm,controls.settings.vfov);
         if(!device || !renderer.init(device)) return false;
@@ -232,7 +232,7 @@ struct Bridge {
         bool here=hwnd && GetForegroundWindow()==hwnd && !IsIconic(hwnd);
         if(flat) {
             controls.stepFlat(here,headset.actions,owner);
-            const auto& info=controls.motion.info;
+            auto info=controls.motion.info;
             if(here && (info.hl2Weapon || info.sandboxTool) && showGloves){
                 VrFrame f;
                 f.head.ok=f.eye[0].ok=true;
@@ -242,8 +242,10 @@ struct Bridge {
                 auto fmt=desc.Format;
                 if(fmt==DXGI_FORMAT_R8G8B8A8_TYPELESS)fmt=DXGI_FORMAT_R8G8B8A8_UNORM;
                 if(fmt==DXGI_FORMAT_B8G8R8A8_TYPELESS)fmt=DXGI_FORMAT_B8G8R8A8_UNORM;
-                const bool ads=iw5::valid(info.selectedId) && info.zoom && info.optic &&
-                    info.reloadProgress<0 && info.sprint<.2f && renderer.capture(color,nullptr);
+                const bool captured=renderer.capture(color,nullptr);
+                info.sceneLight=captured && renderer.updateFlatLight()?renderer.sceneLight():nullptr;
+                const bool ads=captured && iw5::valid(info.selectedId) && info.zoom && info.optic &&
+                    info.reloadProgress<0 && info.sprint<.2f;
                 if(!gloves.draw(color,fmt,f,0,info)) {
                     vrLog("Flat weapon render failed, disabling arsenal");
                     controls.options.hl2=controls.options.assetsHL2=false;

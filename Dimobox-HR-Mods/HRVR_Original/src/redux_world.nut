@@ -25,6 +25,18 @@ foreach (key in [
     "bird_saw_jet_2","bird_saw_jet_3","bulli","cleaning_robot","concrete_mixer",
     "civilian","civilian_chick","civilian_cleaner","civilian_fatty","civilian_kazaam"
 ]) xr.reduxArenaNPCs[key] <- true;
+// Test and legacy variants without direct references in retail level scripts.
+// Reuse the retail keys so sorting and command IDs remain stable.
+xr.reduxCut <- { chick_test_01_a=true, kazaam_test_01_a=true };
+foreach (key in [
+    "gorilla_melee_test","gorilla_melee_color_1","gorilla_melee_color_2",
+    "gorilla_melee_color_3","gorilla_melee_color_4","gorilla_melee_color_5",
+    "zombie_1","zombie_2","zombie_3","zombie_fast_1","zombie_fast_2",
+    "zombie_spitter_1","zombie_spitter_2","zombie_suicider_1","zombie_suicider_2"
+]) {
+    xr.reduxArenaNPCs[key] <- true;
+    xr.reduxCut[key] <- true;
+}
 xr.redux <- { map=0, id=0, result=0, pending=0, requested=0.0, epoch=-1,
               objects=[], serial=0, held=null, vehicle=null, reason=0, error="" };
 if ("dimoboxXR" in ::getroottable() && "redux" in ::dimoboxXR) {
@@ -222,7 +234,30 @@ xr.reduxTemplate <- function(name)
     local t=tm.CreateFlattenTemplate(name);
     if (!t || !("Type" in t)) return reduxRefuse("abstract template "+name);
     local kind=t.Type, npc=kind==EObjectType.TYPE_AGENT;
-    if (npc && (t.IsPlayer || !t.Model || t.Model=="")) return reduxRefuse("no NPC model "+name);
+    if (npc && (("IsPlayer" in t && t.IsPlayer) || !("Model" in t) ||
+        typeof t.Model!="string" || t.Model=="")) return reduxRefuse("no NPC model "+name);
+    // The legacy zombie template throws during native creation.
+    // Keep retail limbs, collision, sound and animations. Copy only the
+    // individual variant's gameplay parameters onto a fresh agent.
+    if (npc && name in reduxCut && name.find("zombie_")==0) {
+        local old=t;
+        t=reduxTemplate("zombie_redux");
+        if (!t || t.Type!=EObjectType.TYPE_AGENT || t.Model!="m_zombie_redux")
+            return reduxRefuse("missing Redux zombie rig "+name);
+        t.Stats <- old.Stats;
+        if (old.Speed) t.Speed <- old.Speed;
+        if (old.AIDefaults) {
+            t.AIDefaults <- clone t.AIDefaults;
+            foreach (k,v in old.AIDefaults) t.AIDefaults[k] <- v;
+        }
+        if (old.Equipment) t.Equipment <- old.Equipment;
+        if (name.find("zombie_suicider")==0) {
+            t.Objects <- old.Objects;
+            t.Private <- old.Private;
+            t.Events <- old.Events;
+            t.CrawlingAI <- old.CrawlingAI;
+        }
+    }
     if ((kind==EObjectType.TYPE_DESTRUCTABLE || kind==EObjectType.TYPE_PLACEABLE ||
          kind==EObjectType.TYPE_ITEM || kind==EObjectType.TYPE_ANIMATED_SYSTEM) &&
         (!t.Mesh || t.Mesh=="" || t.Mesh=="data/items/editor/empty_mesh") &&
@@ -291,6 +326,14 @@ xr.reduxSpawnError <- function(t,name,cache=null)
         if (redux.map>=15 && (name=="dlc_gorilla_grenadier" || name=="bird_1"))
             return "requires arena markers";
     }
+    return reduxAssetError(t,cache);
+};
+
+xr.reduxAssetError <- function(t,cache=null)
+{
+    local npc=t.Type==EObjectType.TYPE_AGENT;
+    if (npc && (!("Model" in t) || typeof t.Model!="string" || t.Model==""))
+        return "invalid model";
     if ("Model" in t && t.Model && t.Model!="") {
         // Agents and item previews load a separate entity template.
         t=::q_Templates.CreateFlattenTemplate(t.Model);
@@ -300,6 +343,9 @@ xr.reduxSpawnError <- function(t,name,cache=null)
     if ("Physic" in t && t.Physic && t.Physic!="" && !reduxHasAsset(t.Physic,".hkt",cache))
         return "missing physics";
     if ("Mesh" in t && typeof t.Mesh=="table") t=t.Mesh;
+    if (npc && (!("Mesh" in t) || !t.Mesh || t.Mesh=="") &&
+        (!("SkinnedMesh" in t) || !t.SkinnedMesh || t.SkinnedMesh==""))
+        return "missing mesh";
     if ("Mesh" in t && t.Mesh && t.Mesh!="") {
         local skinned="EntityType" in t && t.EntityType==::QEntityLoader.ENTITY_TYPE_SKINNED_MESH;
         if (!reduxHasAsset(t.Mesh,skinned ? ".rhsm" : ".rhm",cache))

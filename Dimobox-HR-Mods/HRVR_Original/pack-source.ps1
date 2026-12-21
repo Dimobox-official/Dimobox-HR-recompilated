@@ -7,7 +7,7 @@ Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $PSScriptRoot 'dist'
-$output = Join-Path $dist 'Dimobox-HR-Mods-0.6.14-Source.zip'
+$output = Join-Path $dist 'Dimobox-HR-Mods-0.6.15-Source.zip'
 $files = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 $utf8 = [Text.UTF8Encoding]::new($false,$true)
 
@@ -55,7 +55,7 @@ foreach ($leaf in 'build.ps1','combine.ps1','stage.ps1','pack.ps1','pack-source.
                   'src/ReShade-LICENSE.txt','src/ms-include/cfloat','src/ms-include/cstdint','src/ms-include/cstddef') {
     Add-SourceFile "$mod/$leaf"
 }
-foreach ($leaf in 'pack-release.ps1','RELEASE-RU.md','import/import.mjs') {
+foreach ($leaf in 'tests/build-arena-audit.ps1','pack-release.ps1','RELEASE-RU.md','import/import.mjs') {
     if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $leaf) -PathType Leaf) { Add-SourceFile "$mod/$leaf" }
 }
 Add-SourceFile "$mod/BUILD-RU.md"

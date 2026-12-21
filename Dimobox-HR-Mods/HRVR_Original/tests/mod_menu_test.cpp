@@ -176,6 +176,26 @@ int main(int argc,char** argv) {
     opts.reduxActive=true;
     constexpr const char* sections[]={"Enemies","Props","DLC props","Pickups","Items","Models","Lights","Other"};
     for(int i=0;i<1155;++i)opts.catalog.emplace_back(sections[i%8],"scenery_object_identification_very_long_"+std::to_string(i));
+    opts.catalog.emplace_back("Unavailable","unsafe");
+    for(auto key:{
+        "chick_test_01_a",
+        "gorilla_melee_color_1",
+        "gorilla_melee_color_2",
+        "gorilla_melee_color_3",
+        "gorilla_melee_color_4",
+        "gorilla_melee_color_5",
+        "gorilla_melee_test",
+        "kazaam_test_01_a",
+        "zombie_1",
+        "zombie_2",
+        "zombie_3",
+        "zombie_fast_1",
+        "zombie_fast_2",
+        "zombie_spitter_1",
+        "zombie_spitter_2",
+        "zombie_suicider_1",
+        "zombie_suicider_2"
+    }) opts.catalog.emplace_back("Cut",key);
     auto inGame=[&](bool toggle,bool select=false,float page=0.f) {
         ui.navigate(false,false,select,false,toggle,page);
         frame(false);frame(false);
@@ -186,6 +206,13 @@ int main(int argc,char** argv) {
     };
     frame(false);inGame(true);assert(ui.open());
     image(8);
+    // Last section must not alias paging or a blocked slot.
+    hit(330,681);image(11);inGame(false,false,1);image(12);
+    hit(770,215);
+    assert(opts.spawn==1270&&!ui.open());opts.spawn=0;
+    inGame(true);hit(330,681);hit(770,215);
+    assert(opts.spawn==1256&&!ui.open());opts.spawn=0;
+    inGame(true);hit(330,214);
     inGame(false,false,1);inGame(false,true);
     assert(opts.spawn==114&&!ui.open());opts.spawn=0;
     opts.reduxResult=1;frame(false);assert(!opts.reduxResult);

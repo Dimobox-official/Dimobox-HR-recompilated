@@ -46,7 +46,14 @@ inline VrPose basis(Vec point,Vec forward,Vec up) {
 struct FrontGrip {
     float reach,height;
     bool vertical=false;
-    Vec offset(Vec forward,Vec up) const {return forward*reach+up*height;}
+    float lateral=0;
+    Vec offset(Vec forward,Vec up,int main=1,float pull=0) const {
+        if(!lateral)return forward*reach+up*height;
+        // Handle rotates toward the player's wrist about the side bracket.
+        float angle=.50f*pull,arm=lateral-.15f;
+        return forward*(reach-arm*std::sin(angle))+up*height+
+            unit(cross(forward,up))*(main?-1.f:1.f)*(.15f+arm*std::cos(angle));
+    }
 };
 inline FrontGrip frontGrip(int slot,int hl2Weapon,int selected=0) {
     if(hl2Weapon>=3 && hl2Weapon<=7 && weaponRig(hl2Weapon,selected).ready){
@@ -60,7 +67,9 @@ inline FrontGrip frontGrip(int slot,int hl2Weapon,int selected=0) {
         case 5: return {.342f,-.004f};      // shotgun pump
         case 6: return {.273f,-.014f};      // crossbow
         case 7: return {.153f,-.012f,true}; // RPG
-        case 10:return {.226f,-.019f};      // gravity gun
+        case 10: // Measured in the local GMod w_physics and HLVR physcannon rigs.
+            return selected==WeaponCatalog::physgun ? FrontGrip{.130f,0,true,.223f}
+                                                   : FrontGrip{.12225f,.00806f,true,.21921f};
         default:return {};                 // no foregrip
     }
 }
@@ -488,7 +497,8 @@ struct EjectButton {
 struct Motion {
     EjectButton eject;
     bool altBlocked=true,dropSound=false,allowSecondary=false;
-    float altAge=0,supportAge=0,altPulse=0;
+    float altAge=0,supportAge=0,altPulse=0,leverStart=0;
+    bool leverDown=false,leverArmed=false;
     bool alternate(const VrFrame& f,bool live,float dt){
         allowSecondary=false;
         int o=1-info.mainHand;
@@ -498,6 +508,7 @@ struct Motion {
             info.spare || loading.cycling || loading.removing ||
             (info.twoHand ? supportAge<.12f : (used[o] || f.hand[o].squeeze>.36f));
         if(busy){
+            leverDown=leverArmed=false;
             altAge=altPulse=0;altBlocked=hand.trigger;
             return false;
         }
@@ -509,7 +520,13 @@ struct Motion {
             altAge+=std::min(dt,.025f);
             if(info.twoHand || altAge>=.040f)altPulse=.04f;
         }
-        allowSecondary=altPulse>0;
+        // Grip is never a fire button. A lever must first be at rest, then
+        // travel deliberately. Separate on/off thresholds suppress jitter.
+        if(info.hl2Weapon==10 && info.twoHand){
+            if(info.pull<.25f){leverArmed=true;leverDown=false;}
+            if(leverArmed && info.pull>.85f){leverArmed=false;leverDown=true;}
+        }else leverDown=leverArmed=false;
+        allowSecondary=leverDown || altPulse>0;
         return allowSecondary;
     }
     bool manual=true;
@@ -762,16 +779,21 @@ struct Motion {
             bool fits=info.hl2Weapon!=12 && distance>.05f && distance<=maxGap+.00001f;
             const auto front=frontGrip(info.slot,info.hl2Weapon,info.selectedId);
             bool pistol=info.hl2Weapon==1 || info.hl2Weapon==2;
-            float frontDistance=length(span-front.offset(primary.dir,primary.up));
+            float frontDistance=length(span-front.offset(primary.dir,primary.up,m));
             float snap=info.hl2Weapon?std::min(.14f,front.reach*.62f):.185f;
             float limit=info.hl2Weapon?front.reach+.165f:.565f;
             if(!selected && !wheel.down && press[o] && !used[o] &&
                (sword ? (fits && length(span-primary.dir*along)<.13f)
                       : pistol ? (distance>.045f && distance<.193f && k>-.075f && !info.loadPhase && !info.spare)
+                      : front.lateral ? frontDistance<.103f
                       : (front.reach>0 && k>.12f && frontDistance<snap))) {
+                if(front.lateral){
+                    leverStart=k;leverDown=leverArmed=false;supportAge=0;
+                }
                 info.twoHand=true;used[o]=true;pulseMask|=1<<o;
             }
-            if(sword ? !fits : pistol ? (distance>.26f || info.spare || info.loadPhase!=0) : (!front.reach || distance>limit || distance<.11f || k<-.04f)) info.twoHand=false;
+            if(sword ? !fits : pistol ? (distance>.26f || info.spare || info.loadPhase!=0) : front.lateral ? frontDistance>.175f
+                    : (!front.reach || distance>limit || distance<.11f || k<-.04f)) info.twoHand=false;
             if(info.twoHand && sword) {
                 // Choose the end once per squeeze. Twisting the controller
                 // past perpendicular must not flip the blade mid-swing.
@@ -785,6 +807,11 @@ struct Motion {
                 Vec up=primary.up-primary.dir*dot(primary.up,primary.dir);
                 primary.up=unit(up,unit(cross(right,primary.dir),{0,1,0}));
                 guard+=.5f*std::clamp(dot(span,primary.dir),-maxGap,maxGap);
+            } else if(info.twoHand && front.lateral) {
+                // A side-mounted lever must not steer the beam toward the
+                // support hand or count mere proximity as a pull.
+                info.pull=std::clamp((leverStart-k-.014f)/.050f,0.f,1.f);
+                if(leverArmed && info.pull>.85f)pulseMask|=1<<o;
             } else if(info.twoHand && !pistol) {
                 // Point the actual foregrip at the palm. Account for the
                 // small vertical offset of the grip on the model.
@@ -862,7 +889,13 @@ struct Motion {
             Vec side=r*(o?1.f:-1.f);
             frame.hand[o].grip=basis(p+side*.045f+f*.034f-u*.018f,u+f*.24f,side*.62f-f*.78f);
         }else if((info.twoHand || pump) && front.reach && frame.hand[o].grip.ok) {
-            Vec point=p+front.offset(f,u);
+            Vec point=p+front.offset(f,u,m,info.pull);
+            if(front.lateral){
+                Vec side=r*(o?1.f:-1.f);
+                float angle=.5f*info.pull;
+                frame.hand[o].grip=basis(point,side*std::cos(angle)-f*std::sin(angle),u*(-1.f)-f*.52f);
+                return;
+            }
             if(pump)point=point-f*(info.pull*.0795f);
             Vec down=r*(o?.72f:-.72f)-u*.69f;
             Vec wrist=r*(o?.76f:-.76f)-f*.65f;

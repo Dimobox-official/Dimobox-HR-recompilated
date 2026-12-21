@@ -3,6 +3,7 @@
 #include "../src/katana.hpp"
 #include "../src/hero.hpp"
 #include <wrl/client.h>
+#include "room_light.hpp"
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -90,6 +91,7 @@ int main(int argc,char** argv) {
         deferred->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         deferred->UpdateSubresource(camera.Get(),0,nullptr,c,0,0);
         deferred->VSSetConstantBuffers(0,1,camera.GetAddressOf());
+        deferred->PSSetShaderResources(7,1,&info.sceneLight);
         if(hand) hero.draw(deferred.Get(),f,info.mainHand,info,true);
         katana.draw(deferred.Get(),f,info,true);
         ComPtr<ID3D11CommandList> cmds;
@@ -115,6 +117,8 @@ int main(int argc,char** argv) {
         return result;
     };
     Frame left=render(),right=render(1);
+    TestRoomLight room(device.Get());
+    check(room.affects(info,render,left) && room.affects(info,render,right,1),"katana room light");
     vrLog("Katana WARP left %d..%d right %d..%d pixels %d glow %d",
         left.left,left.right,right.left,right.right,left.pixels,left.glow);
     Frame gripped=render(0,1,true);

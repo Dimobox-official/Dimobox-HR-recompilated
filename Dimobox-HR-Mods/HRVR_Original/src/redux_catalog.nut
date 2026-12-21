@@ -75,6 +75,7 @@ xr.catalogRefresh <- function(world,now)
             try {
                 if (reduxSpawnError(t,key,assets))
                     group=reduxHasPreviewMesh(t,assets) ? "Models" : "Unavailable";
+                else if (key in reduxCut) group="Cut";
             } catch (ignored) { group="Unavailable"; }
             index[key] <- group;
             keys.push(key);

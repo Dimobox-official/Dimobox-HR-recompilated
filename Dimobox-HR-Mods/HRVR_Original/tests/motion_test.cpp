@@ -396,6 +396,29 @@ int main() {
         assert(!gun.info.manualLoad && gun.info.reserve==325);
         msg.hl2=gun.hl2=10;gun.accept(msg);assert(gun.info.selectedId==10);
     }
+    for(int id:{10,WeaponCatalog::physgun})for(int main:{0,1}){
+        WeaponCatalog tools;tools.physics=true;
+        Motion gun;gun.info.catalog=&tools;gun.info.mainHand=main;
+        Feedback msg;msg.hl2=gun.hl2=id;gun.accept(msg);
+        VrFrame f{};f.head=pose(0,0,0);
+        f.hand[main].grip=f.hand[main].aim=pose(0,-.2f,-.5f);
+        auto& off=f.hand[1-main];
+        auto step=[&](){gun.update(f,.016f,true);return gun.alternate(f,true,.016f);};
+        off.grip=pose(main?-.22f:.22f,-.20f,-.625f);
+        step();off.squeeze=1;
+        for(int i=0;i<12;++i)assert(!step());
+        assert(gun.info.twoHand && !gun.hands[1-main].grab && gun.info.pull==0);
+        off.grip.p[2]+=.067f;
+        assert(step() && gun.info.pull>.99f && (gun.pulseMask&(1<<(1-main))));
+        assert(step() && !gun.pulseMask);
+        auto view=f;gun.fitToGun(view);
+        assert(dot(rotate(view.hand[main].aim,{0,0,-1}),{0,0,-1})>.999f);
+        assert(view.hand[1-main].grip.p[2]>-.61f);
+        off.grip.p[2]-=.067f;assert(!step());
+        off.trigger=1;assert(step());
+        off.grip.ok=false;assert(!step() && !gun.info.twoHand);
+        off.grip.ok=true;assert(!step() && !gun.info.twoHand);
+    }
     assert(arsenalSector(0,0,7)==7);
     for(int count=14;count<=21;count++)for(int id=0;id<count;id++){
         float a=id*6.28318530718f/count;

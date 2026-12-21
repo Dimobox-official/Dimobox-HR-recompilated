@@ -4,6 +4,7 @@
 #include "../src/hero.hpp"
 #include "../src/motion.hpp"
 #include <wrl/client.h>
+#include "room_light.hpp"
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -96,6 +97,7 @@ int main(int argc,char** argv) {
         deferred->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         deferred->UpdateSubresource(camera.Get(),0,nullptr,c,0,0);
         deferred->VSSetConstantBuffers(0,1,camera.GetAddressOf());
+        deferred->PSSetShaderResources(7,1,&info.sceneLight);
         if(hand) for(int h=0;h<2;++h) hero.draw(deferred.Get(),f,h,info,true);
         guns.draw(deferred.Get(),f,info,true);
         ComPtr<ID3D11CommandList> cmds;
@@ -120,6 +122,7 @@ int main(int argc,char** argv) {
         ctx->Unmap(read.Get(),0);
         return result;
     };
+    TestRoomLight room(device.Get());
     for(int slot=1;slot<=2;++slot) {
         info.slot=slot;
         info.modeCurrent=1;info.shotAge=10.f;info.twoHand=true;
@@ -142,6 +145,7 @@ int main(int argc,char** argv) {
         for(int mode=1;mode<=5;++mode) {
             info.modeCurrent=mode;info.shotAge=10.f;
             Frame idle=render();
+            check(room.affects(info,render,idle) && room.affects(info,render,render(1),1),"mode light");
             info.shotAge=.17f;
             Frame shot=render();
             check(idle.pixels>11000 && shot.pixels>11000,"mode idle and shot");

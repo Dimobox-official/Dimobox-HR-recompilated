@@ -3,6 +3,7 @@
 #include "hero.hpp"
 #include "motion.hpp"
 #include <wrl/client.h>
+#include "room_light.hpp"
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -102,6 +103,7 @@ int main(int argc,char** argv) {
         deferred->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         deferred->UpdateSubresource(camera.Get(),0,nullptr,c,0,0);
         deferred->VSSetConstantBuffers(0,1,camera.GetAddressOf());
+        deferred->PSSetShaderResources(7,1,&info.sceneLight);
         if(hand) {
             hero.draw(deferred.Get(),f,info.mainHand,info,true);
             if(info.twoHand) hero.draw(deferred.Get(),f,1-info.mainHand,info,true);
@@ -123,6 +125,10 @@ int main(int argc,char** argv) {
         ctx->Unmap(read.Get(),0);
         return result;
     };
+    TestRoomLight room(device.Get());
+    auto verifyLight=[&](const Frame& base,int side=0) {
+        check(room.affects(info,render,base,side),"room tint affects weapon pixels");
+    };
     if(argc>3 && GetFileAttributesA((std::string(argv[3])+"/dimobox_iw51.dat").c_str())!=INVALID_FILE_ATTRIBUTES){
         check(guns.loadIW5(device.Get(),argv[3]),"load local MW3");
         iw5::ready=true;
@@ -131,14 +137,14 @@ int main(int argc,char** argv) {
             info={};info.selectedId=iw5::first+n;info.hl2Weapon=iw5::items[n].model;
             info.hudTimeMs=3000*n+2000;info.ammo=1;info.drawGun=true;info.flat=true;
             render();info.hudTimeMs+=1200;auto held=render();
-            check(held.pixels>200,"MW3 PC");pc[n/16].add(n%16,held);
+            check(held.pixels>200,"MW3 PC");pc[n/16].add(n%16,held);verifyLight(held);
             info.sprint=1;check(render().bgra!=held.bgra,"MW3 sprint");info.sprint=0;
             info.reloadProgress=.38f;check(render().bgra!=held.bgra,"MW3 reload");info.reloadProgress=-1;
             f.hand[1].aim=f.hand[1].grip=motion::basis({-.19f,-.015f,-.76f},{1,0,0},{0,1,0});
             info.flat=false;
             auto left=render(),right=render(1);
             check(left.pixels>150 && left.bgra!=right.bgra,"MW3 stereo");
-            xr[n/16].add(n%16,left);
+            xr[n/16].add(n%16,left);verifyLight(left);verifyLight(right,1);
             info.loadPhase=1;
             check(left.bgra!=render().bgra,"MW3 detached magazine");
             info.loadPhase=2;info.pull=1;
@@ -159,14 +165,32 @@ int main(int argc,char** argv) {
     if(guns.hasTool(1)){
         info={};info.mainHand=1;info.hl2Weapon=10;info.selectedId=WeaponCatalog::physgun;
         info.drawGun=true;info.flat=true;
-        auto pc=render();check(pc.pixels>400,"local GMod physgun on PC");
+        auto pc=render();verifyLight(pc);check(pc.pixels>400,"local GMod physgun on PC");
         info.flat=false;
         f.hand[1].grip=f.hand[1].aim=motion::basis({-.27f,-.035f,-.84f},{1,0,0},{0,1,0});
         auto left=render(),right=render(1);
+        verifyLight(left);verifyLight(right,1);
         check(left.pixels>400 && left.bgra!=right.bgra,"local GMod tracked physgun");
         info.selectedId=10;
         auto gravity=render();
         check(left.bgra!=gravity.bgra,"physgun distinct from gravity gun");
+        if(argc>3 && guns.hasTool(3)){
+            // View the left side. The body occludes the handle from the right.
+            auto saved=f.hand[1];
+            f.hand[1].grip=f.hand[1].aim=motion::basis({.27f,-.035f,-.84f},{-1,0,0},{0,1,0});
+            info.twoHand=true;
+            for(int key:{10,WeaponCatalog::physgun}){
+                info.selectedId=key;
+                info.pull=0;auto idle=render(),idleRight=render(1);
+                info.pull=1;auto pulled=render(),pulledRight=render(1);
+                check(idle.bgra!=pulled.bgra && idleRight.bgra!=pulledRight.bgra,
+                    key==10?"gravity lever moves in stereo":"physgun lever moves in stereo");
+                int k=key==10?0:2;
+                Sheet pair;pair.add(k,idle);pair.add(k+1,pulled);
+                pair.save(key==10?"build/gravity-lever.bmp":"build/phys-lever.bmp");
+            }
+            f.hand[1]=saved;info.twoHand=false;info.pull=0;
+        }
         Sheet tools;tools.add(0,pc);tools.add(1,left);tools.add(2,right);tools.add(3,gravity);
         info.selectedId=WeaponCatalog::physgun;
         f.hand[1].grip=motion::basis({-.27f,-.035f,-.84f},{.13f,1,0},{-1,.13f,0});
@@ -174,6 +198,10 @@ int main(int argc,char** argv) {
         tools.save("build/physgun614.bmp");
         info={};
         std::puts("GMod physgun PC + both VR eyes passed");
+    }
+    if(guns.hasTool(2)){
+        info={};info.flat=true;info.sandboxTool=2;
+        auto tool=render();verifyLight(tool);
     }
     Sheet desktop,vr;
     for(int id=1;id<=13;++id) {
@@ -183,7 +211,7 @@ int main(int argc,char** argv) {
         render(); // let the draw animation finish before sampling the idle pose
         info.hudTimeMs+=1500;
         Frame pc=render();
-        desktop.add(id-1,pc);
+        desktop.add(id-1,pc);verifyLight(pc);
         info.sprint=1;auto running=render();
         check(running.bgra!=pc.bgra && running.pixels>260,"sprint pose visible");
         info.sprint=0;
@@ -215,6 +243,7 @@ int main(int argc,char** argv) {
         pose.fitToGun(f);
         info.ammo=5;
         auto left=render(),right=render(1);
+        verifyLight(left);verifyLight(right,1);
         if(argc>3 && id<=7){
             if(id==2){
                 info.spin=.31f;

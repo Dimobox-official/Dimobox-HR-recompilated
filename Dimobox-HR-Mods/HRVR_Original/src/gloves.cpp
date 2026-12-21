@@ -318,7 +318,11 @@ Output vs(Input v) {
     o.rgb=lerp(lit,v.color.rgb,v.color.a);
     return o;
 }
-float4 ps(Output v) : SV_Target { return float4(v.rgb,1); }
+Texture2D<float4> roomLight:register(t7);
+float4 ps(Output v) : SV_Target {
+    float4 tint=roomLight.Load(int3(0,0,0));
+    return float4(tint.a>.5?v.rgb*tint.rgb:v.rgb,1);
+}
 )hlsl";
 bool check(HRESULT hr,const char* stage) {
     if(SUCCEEDED(hr)) return true;
@@ -598,6 +602,9 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
     ctx->VSSetShader(s.vs.Get(),nullptr,0);
     ctx->VSSetConstantBuffers(0,1,s.camera.GetAddressOf());
     ctx->PSSetShader(s.ps.Get(),nullptr,0);
+    // Only the fallback PC tools use procedural geometry as a viewmodel.
+    // Keep VR pointers, HUD markers and muzzle flashes self-lit.
+    if(info.flat && info.sandboxTool)ctx->PSSetShaderResources(7,1,&info.sceneLight);
     if(!s.parts.empty()) ctx->DrawInstanced(s.vertexCount,UINT(s.parts.size()),0,0);
     const bool srgb=fmt==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || fmt==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
     ctx->PSSetShaderResources(7,1,&info.sceneLight);

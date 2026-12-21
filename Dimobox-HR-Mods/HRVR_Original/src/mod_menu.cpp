@@ -467,11 +467,12 @@ struct Painter {
 // UI indices are deliberately independent of the protocol. A filtered page
 // stores original catalog indices so search and sorting cannot change a spawn ID.
 struct SpawnBrowser {
-    static constexpr int pageSize=14,numTools=9,maxSections=11;
+    static constexpr int pageSize=14,numTools=9,maxSections=12;
     static constexpr int sectionStart=20,prior=32,next=33,clear=34,exit=35;
+    static_assert(sectionStart+maxSections<=prior);
     static constexpr Area closeBox{1293,101,60,61},searchBox{605,106,661,54};
     static constexpr Area paging[]={{555,657,85,49},{1269,657,84,49}};
-    static Area category(int row){return {247,198.f+row*46,290,43};}
+    static Area category(int row){return {247,198.f+row*42,290,40};}
     static Area item(int i,bool tools) {
         if(tools) return {555,198.f+i*57,798,53};
         return {555.f+(i%2)*404,198.f+(i/2)*63,394,58};
@@ -529,6 +530,7 @@ struct SpawnBrowser {
         if(i==1)return en?L"Tools":L"Инструменты";
         if(i==2)return en?L"Vehicles":L"Транспорт";
         const auto& key=sections[i].key;
+        if(key=="Cut")return en?L"Cut content":L"Вырезанное";
         if(!en) {
             if(key=="Enemies")return L"Враги";
             if(key=="Props")return L"Объекты";
@@ -540,6 +542,21 @@ struct SpawnBrowser {
             if(key=="Other")return L"Прочее";
         }
         return wide(key);
+    }
+    static std::wstring cutName(const std::wstring& key,bool en) {
+        if(key==L"gorilla_melee_test")return en?L"Gorilla / 30,000 HP":L"Горилла / 30 000 ОЗ";
+        if(key==L"chick_test_01_a")return en?L"Chick / test prop":L"Chick / тестовый объект";
+        if(key==L"kazaam_test_01_a")return en?L"Kazaam / test prop":L"Kazaam / тестовый объект";
+        static constexpr struct { const wchar_t *prefix,*ru,*english; } names[]={
+            {L"gorilla_melee_color_",L"Горилла / окраска ",L"Gorilla / paint "},
+            {L"zombie_fast_",L"Быстрый зомби ",L"Fast zombie "},
+            {L"zombie_spitter_",L"Зомби-плевальщик ",L"Spitter zombie "},
+            {L"zombie_suicider_",L"Зомби-подрывник ",L"Explosive zombie "},
+            {L"zombie_",L"Зомби ",L"Zombie "}
+        };
+        for(auto& n:names)if(key.rfind(n.prefix,0)==0)
+            return (en?n.english:n.ru)+key.substr(wcslen(n.prefix));
+        return key;
     }
     void filter() {
         matches.clear();
@@ -713,6 +730,8 @@ struct SpawnBrowser {
             p.text(num.c_str(),a.x+30,a.y+28,17,picked?orange:soft,.5f,36);
             p.box(a.x+56,a.y+11,1,a.h-22,border);
             auto caption=tools()?std::wstring(toolName(group==2?i+numTools:i,en)):entries[matches[index]].title;
+            if(!tools() && sections[entries[matches[index]].section].key=="Cut")
+                caption=cutName(caption,en);
             if(group==1 && vr && i==0)caption=en?L"Physgun    /    Hold RT, launch with LT":L"Физган    /    RT захват, LT бросок";
             if(group==1 && !vr && i==0)caption=en?L"Physgun    /    Hold left to move, right to launch":L"Физган    /    Зажми ЛКМ для захвата, ПКМ для броска";
             if(group==1 && !vr && i==1)caption=en?L"Toolgun    /    Left to remove, right to undo spawn":L"Тулган    /    ЛКМ удалить, ПКМ отменить спавн";

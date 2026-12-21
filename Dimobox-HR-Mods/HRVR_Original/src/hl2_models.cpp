@@ -161,6 +161,7 @@ struct Transform {
     Vec z;float heat;
     Vec origin;float blue;
     Vec tip;float size;
+    float lever[4];
 };
 
 bool upload(ID3D11Device* device,const uint8_t* rgba,UINT w,UINT h,
@@ -254,7 +255,7 @@ bool load(ID3D11Device* device,const Archives& a,Gun& gun,const Profile& spec,
 
 // Each local VR weapon is a bounded group of rigid parts. Keep VTF BC1/3
 // blocks compressed on the GPU and share the same maps with the spare item.
-bool rigMesh(ID3D11Device* device,Reader& in,Gun& gun,VrGunRig& rig,int id) {
+bool rigMesh(ID3D11Device* device,Reader& in,Gun& gun,VrGunRig& rig,int id,int iwVersion=0) {
     for(Vec* p:{&rig.tip,&rig.port,&rig.slide,&rig.front}){
         if(!in.read(*p) || !(std::abs(p->x)<2 && std::abs(p->y)<2 && std::abs(p->z)<2))return false;
     }
@@ -273,14 +274,20 @@ bool rigMesh(ID3D11Device* device,Reader& in,Gun& gun,VrGunRig& rig,int id) {
             case 15:d.Format=DXGI_FORMAT_BC3_UNORM_SRGB;break;
             default:return false;
         }
-        UINT pitch=fmt<13?d.Width*4:d.Width*(fmt==13?2:4);
-        auto pixels=in.take(pitch*(fmt<13?d.Height:d.Height/4));
-        if(!pixels)return false;
         d.MipLevels=d.ArraySize=d.SampleDesc.Count=1;
+        D3D11_SUBRESOURCE_DATA init[11]{};
+        if(iwVersion==4 && (!in.read(d.MipLevels) || !d.MipLevels || d.MipLevels>11 || fmt<13))return false;
+        for(UINT level=0;level<d.MipLevels;++level){
+            UINT w=d.Width>>level,h=d.Height>>level;
+            if(w<4 || h<4 || w%4 || h%4)return false;
+            UINT pitch=fmt<13?w*4:w*(fmt==13?2:4);
+            auto pixels=in.take(pitch*(fmt<13?h:h/4));
+            if(!pixels)return false;
+            init[level]={pixels,pitch,0};
+        }
         d.BindFlags=D3D11_BIND_SHADER_RESOURCE;d.Usage=D3D11_USAGE_IMMUTABLE;
-        D3D11_SUBRESOURCE_DATA init{pixels,pitch,0};
         ComPtr<ID3D11Texture2D> texture;
-        if(FAILED(device->CreateTexture2D(&d,&init,&texture)) ||
+        if(FAILED(device->CreateTexture2D(&d,init,&texture)) ||
            FAILED(device->CreateShaderResourceView(texture.Get(),nullptr,&map)))return false;
     }
     std::vector<Vertex> vertices;
@@ -297,6 +304,8 @@ bool rigMesh(ID3D11Device* device,Reader& in,Gun& gun,VrGunRig& rig,int id) {
             for(float x:v.skin.p)if(!(std::abs(x)<3))return false;
             for(float x:v.skin.n)if(!(std::abs(x)<2))return false;
             for(float x:v.uv)if(!(std::abs(x)<10000))return false;
+            // Legacy IW53 caches contain the original V,U pair.
+            if(iwVersion==3)std::swap(v.uv[0],v.uv[1]);
             v.skin.joint[3]=255;
             v.skin.weight[0]=1;
             vertices.push_back(v);
@@ -395,6 +404,7 @@ cbuffer Model : register(b1) {
     float3 Z; float heat;
     float3 origin; float blue;
     float3 tip; float size;
+    float4 lever;
 }
 cbuffer Skin : register(b2) { row_major float3x4 bone[128]; }
 struct Varying {
@@ -412,6 +422,22 @@ Varying vs(float3 vertexPos:POSITION,float3 n:NORMAL,uint4 j:BLENDINDICES,float3
     float3x4 m=bone[j.x]*weights.x+bone[j.y]*weights.y+bone[j.z]*weights.z;
     float3 p=mul(m,float4(vertexPos,1));
     float3 norm=mul(m,float4(n,0));
+    // Only the side bracket moves. Its local -X axis points outwards
+    // on both rigs. GMod uses +Y for the barrel and HLVR uses -Z.
+    if(lever.x>0 && p.x<-.15){
+        float reach=lever.y>0?p.y:-p.z;
+        if(abs(reach-lever.z)<.06){
+            float s,c;sincos(lever.x*smoothstep(.15,.17,-p.x),s,c);
+            float2 d=float2(p.x+.15,reach-lever.z);
+            float2 v=float2(norm.x,lever.y>0?norm.y:-norm.z);
+            p.x=c*d.x-s*d.y-.15;
+            reach=s*d.x+c*d.y+lever.z;
+            norm.x=c*v.x-s*v.y;
+            float along=s*v.x+c*v.y;
+            if(lever.y>0){p.y=reach;norm.y=along;}
+            else {p.z=-reach;norm.z=-along;}
+        }
+    }
     Varying o;
     o.q=origin-eye+X*p.x+Y*p.y+Z*p.z;
     o.clip=project(o.q);
@@ -582,12 +608,13 @@ bool Hl2Models::loadIW5(ID3D11Device* device,const char* dir){
     if(!state_||!device)return false;
     std::ifstream input(std::string(dir)+"/dimobox_iw51.dat",std::ios::binary);
     char magic[4];unsigned count=0;
-    if(!input.read(magic,4)||std::memcmp(magic,"IW53",4)||
+    if(!input.read(magic,4)||std::memcmp(magic,"IW5",3)||(magic[3]!='3' && magic[3]!='4')||
        !input.read((char*)&count,4)||count!=iw5::size)return false;
+    const int version=magic[3]-'0';
     unsigned bytes=0;
     if(!input.read((char*)&bytes,4)||!bytes||bytes>(12u<<20))return false;
     Reader extra;extra.bytes.resize(bytes);VrGunRig mount{};
-    if(!input.read((char*)extra.bytes.data(),bytes)||!rigMesh(device,extra,state_->fittings,mount,12))return false;
+    if(!input.read((char*)extra.bytes.data(),bytes)||!rigMesh(device,extra,state_->fittings,mount,12,version))return false;
     for(unsigned i=0;i<count;i++){
         auto& item=iw5::items[i];
         char tag[8]{};unsigned model=0,cap=0,n=0;
@@ -602,7 +629,7 @@ bool Hl2Models::loadIW5(ID3D11Device* device,const char* dir){
         for(auto point:rails[i])if(!(std::abs(point.x)<1 && std::abs(point.y)<1 && std::abs(point.z)<1))return false;
         Reader in;in.bytes.resize(n);
         if(!input.read((char*)in.bytes.data(),n) ||
-           !rigMesh(device,in,state_->iw[i],mwRigs[i],model))return false;
+           !rigMesh(device,in,state_->iw[i],mwRigs[i],model,version))return false;
         for(int j=0;j<3;j++)item.mark[j]=events[j+1];
         for(auto& wav:item.audio){
             if(!input.read((char*)&n,4)||n<44||n>1048576)return false;
@@ -716,6 +743,7 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
         const auto& aim=hand.aim.ok?hand.aim:hand.grip;
         // The local GMod mesh is stored as right, forward, up in metres.
         t.x=tracking::rotate(aim,{info.mainHand?1.f:-1.f,0,0});
+        if(toolId==3 && info.twoHand){t.lever[0]=.5f*info.pull;t.lever[1]=1;t.lever[2]=.13f;}
         t.y=tracking::rotate(aim,{0,0,-1});
         t.z=tracking::rotate(aim,{0,1,0});
         t.origin=point(hand.grip);t.heat=0;
@@ -778,6 +806,7 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
             t.origin=point(hand.grip);
             // The HLVR hook points along +Y. Redux traces the bend towards
             // the knuckles (-Y), 52.43 cm from the palm.
+            if(id==10 && info.twoHand){t.lever[0]=.5f*info.pull;t.lever[2]=.12225f;}
             if(id==2 && info.spin!=0){
                 // Revolve the model around the trigger guard. Keep the palm tracked.
                 float theta=info.spin;
@@ -967,7 +996,14 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
         const auto& rig=weaponRig(id,info.selectedId);
         auto at=[&](Vec p){return t.origin+t.x*p.x+t.y*p.y+t.z*p.z;};
         Vec support=id==1?t.origin-t.x*.044f-t.z*.033f-t.y*.021f:at(rig.front);
+        // Tilt the support wrist down toward the lower screen edge.
+        // Keep reload targets in the animated magazine and bolt spaces.
         Vec palm=t.y,back=t.z*.68f-t.x*.74f;
+        if(id!=1){
+            support=support-t.y*.021f-t.x*.008f;
+            palm=t.y*.66f+t.z*.61f-t.x*.44f;
+            back=t.z*.58f-t.x*.42f-t.y*.82f;
+        }
         float v=info.reloadProgress;
         if(v>=0){
             auto& timing=iw5::items[info.selectedId-iw5::first];
