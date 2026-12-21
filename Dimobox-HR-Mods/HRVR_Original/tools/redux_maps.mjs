@@ -261,6 +261,27 @@ function navigation(id,rh,parts,vc) {
   return bytes
 }
 
+// Source renders its miniature skyline in a separate pass. In Redux the
+// backdrop and the playable perimeter share a depth buffer. Move the former
+// outwards together with its trim. Leave indoor scenery and all colliders put.
+function expandBackdrop(rh, v, nv, bounds) {
+  // Construct's perimeter in Pad coordinates. Ramp to the full clearance
+  // inside the boundary, then translate rigidly to keep the outer seams shut.
+  const sides=[[-146.147,34.295],[-33.752,224.718]]
+  for(let axis=0;axis<2;axis++) {
+    const [lo,hi]=sides[axis]
+    const adjust=(buf,p)=>{
+      const x=buf.readFloatLE(p)
+      const delta=Math.max(-1,Math.min(0,(x-lo-4)/4))
+                 +Math.max(0,Math.min(1,(x-hi+4)/4))
+      buf.writeFloatLE(x+.65*delta,p)
+    }
+    for(let i=v;i<v+nv;i++)adjust(rh,16+32*i+4*axis)
+    adjust(bounds,4*axis)
+    adjust(bounds,12+4*axis)
+  }
+}
+
 // Use the original Pad spawn so its built-in player setup is usable in
 // either map. Terrain coordinates in the stock archive remain untouched.
 export function convert(input, profile, archive=join(profile,'pc_arch_level2.bin'), navmesh=false) {
@@ -288,9 +309,10 @@ export function convert(input, profile, archive=join(profile,'pc_arch_level2.bin
   rh.writeUInt32LE(3,4)
   mh.write('MTBI')
   mh.writeUInt32LE(1,4)
-  const mats=[uint(n+1)], objects=[uint(n+1)], resources=new Map()
+  const mats=[], objects=[], records=[], resources=new Map()
   const sky=skyDome()
   const parts=[]
+  const segments=[]
   let o=40,v=0,t=0
   for(let i=0;i<n;++i) {
     const len=mh.readUInt32LE(o), name=mh.toString('latin1',o+4,o+4+len)
@@ -307,12 +329,54 @@ export function convert(input, profile, archive=join(profile,'pc_arch_level2.bin
       ni>=3 && v+nv<=vc && t+ni<=ic,
       'Invalid mesh segment')
     for(let k=t;k<t+ni;k++) check(rh.readUInt16LE(16+32*vc+k*2)<nv,'Invalid mesh index')
-    mh.writeUInt32LE(vc+sky.nv-v,o+36)
     mh.writeUInt32LE(0xdeaddead,o+40)
     const material=files.get('materials/'+name+'.mat')
     check(material?.length>0 && material.length<=8192, 'Missing or invalid material '+name)
     const source=material.toString('ascii')
     const solid=!/^PhysicsCollisionGroup\s*=\s*"0"/m.test(source)
+    const bounds=mh.subarray(o,o+24)
+    if(id==='gm_construct' && !solid)expandBackdrop(rh,v,nv,bounds)
+    const grass=id==='gm_flatgrass' && solid && name.startsWith('dmfg_grass_')
+    segments.push({name,len,o,bounds,nv,ni,source,solid,grass,v,t})
+    v+=nv; t+=ni; o+=44
+  }
+  check(o===mh.length && v===vc && t===ic,'Mesh metadata mismatch')
+
+  // BSP leaves interleave the field with parts of the spawn platform.
+  // Group the field first so even isolated patches stay visible at grazing
+  // angles. Keep each vertex/index pair together and preserve winding.
+  if(id==='gm_flatgrass') {
+    segments.sort((a,b)=>Number(b.grass)-Number(a.grass))
+    const original=Buffer.from(rh), split=16+32*vc
+    v=0; t=0
+    for(const s of segments) {
+      original.copy(rh,16+32*v,16+32*s.v,16+32*(s.v+s.nv))
+      original.copy(rh,split+2*t,split+2*s.t,split+2*(s.t+s.ni))
+      mh.writeUInt32LE(v,s.o+24)
+      mh.writeUInt32LE(t,s.o+28)
+      v+=s.nv; t+=s.ni
+    }
+  }
+  let batch=null
+  v=0; t=0
+  for(const {name,len,o,bounds,nv,ni,source,solid,grass} of segments) {
+    mh.writeUInt32LE(vc+sky.nv-v,o+36)
+    if(grass && batch?.name===name && v+nv-batch.v<=65535) {
+      for(let k=t;k<t+ni;k++) {
+        const p=16+32*vc+k*2
+        rh.writeUInt16LE(rh.readUInt16LE(p)+v-batch.v,p)
+      }
+      for(let k=0;k<24;k+=4) {
+        const merge=k<12?Math.min:Math.max
+        batch.bounds.writeFloatLE(merge(batch.bounds.readFloatLE(k),bounds.readFloatLE(k)),k)
+      }
+      mh.writeUInt32LE((t+ni-batch.t)/3,batch.o+32)
+      if(navmesh)parts.at(-1).ni+=ni
+      v+=nv; t+=ni
+      continue
+    }
+    batch=grass?{name,v,t,o,bounds}:null
+    records.push(mh.subarray(o-4-len,o+44))
     if(navmesh && solid && !/^Name\s*=\s*"water"/m.test(source))parts.push({v0:v,t0:t,ni})
     v+=nv; t+=ni
     // Stock level MTBI records carry diffuse texture bindings separately
@@ -339,22 +403,20 @@ export function convert(input, profile, archive=join(profile,'pc_arch_level2.bin
     bindings.push(str('Material'),str(name))
     mats.push(Buffer.alloc(10),uint(bindings.length/2),...bindings)
     // A # prefix excludes decorative skybox islands from the Havok bake.
-    objects.push(str((solid?'':'#')+'dm_'+i),mh.subarray(o,o+24),uint(i),uint(1),uint(0))
-    o+=44
+    objects.push(str((solid?'':'#')+'dm_'+(records.length-1)),bounds,uint(records.length-1),uint(1),uint(0))
   }
-  check(o===mh.length && v===vc && t===ic,'Mesh metadata mismatch')
   const skyName='sky_mid3',skyDiffuse='dmsky_day_d'
   resources.set('textures/nostream/dimobox/'+skyDiffuse+'.dds',sky.tex)
   resources.set('levels/'+id+'/materials/'+skyName+'.mat',Buffer.from(
     '[Options]\r\nLighting = 0\r\nShadowCaster = 0\r\nShadowCasterLocal = 0\r\nFogReceiver = 0\r\n'+
     'BlockSunShafts = 0\r\nPhysicsCollisionGroup = 0\r\n[Shader]\r\nName = "opaque"\r\n'))
   mats.push(Buffer.alloc(10),uint(2),str('Diffuse'),str(skyDiffuse),str('Material'),str(skyName))
-  objects.push(str('#dm_sky'),sky.bounds,uint(n),uint(1),uint(0))
+  objects.push(str('#dm_sky'),sky.bounds,uint(records.length),uint(1),uint(0))
   const skyTag=Buffer.concat([str(skyName),sky.bounds,uint(vc),uint(ic),uint(sky.ni/3),uint(sky.nv),uint(0xdeaddead)])
   const split=16+32*vc
   const meshData=Buffer.concat([rh.subarray(0,split),sky.vb,rh.subarray(split),sky.ib])
   meshData.writeUInt32LE(crc32(meshData.subarray(16)),8)
-  mh.writeUInt32LE(ic+sky.ni,28);mh.writeUInt32LE(vc+sky.nv,32);mh.writeUInt32LE(n+1,36)
+  mh.writeUInt32LE(ic+sky.ni,28);mh.writeUInt32LE(vc+sky.nv,32);mh.writeUInt32LE(records.length+1,36)
   const output=(relative,data)=>{
     const dst=join(profile,'data',relative)
     mkdirSync(join(dst,'..'),{recursive:true})
@@ -370,10 +432,10 @@ export function convert(input, profile, archive=join(profile,'pc_arch_level2.bin
   const stamp=Date.UTC(2026,0,1)/1000
   utimesSync(mesh,stamp,stamp)
   mh.writeBigUInt64LE((BigInt(stamp)+11644473600n)*10000000n,8)
-  output(root+'.metabin', Buffer.concat([mh,skyTag,...mats,...objects,Buffer.alloc(1)]))
+  output(root+'.metabin', Buffer.concat([mh.subarray(0,40),...records,skyTag,uint(records.length+1),...mats,uint(records.length+1),...objects,Buffer.alloc(1)]))
   extendTables(archive,profile,output)
   return {mesh:'data/'+root, spawn:[5.03403,63.8855,140.617], vertices:vc+sky.nv,
-    triangles:(ic+sky.ni)/3, sections:n+1, navmesh}
+    triangles:(ic+sky.ni)/3, sections:records.length+1, navmesh}
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

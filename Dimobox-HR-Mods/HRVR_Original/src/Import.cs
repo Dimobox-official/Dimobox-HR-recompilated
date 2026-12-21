@@ -126,7 +126,7 @@ internal static partial class Setup
         {
             string level=Path.Combine(Root,"pc_arch_level2.bin");
             string[] maps={"gm_construct","gm_flatgrass"};
-            var signature=new StringBuilder("redux-map-065-3\n");
+            var signature=new StringBuilder("redux-map-0616-1\n");
             foreach(string map in maps) {
                 string path=Path.Combine(Root,"pc_arch_dimobox_"+map+".bin");
                 if(!Exists(path,false)) return;

@@ -96,5 +96,5 @@ try {
     $files['HRVR_Original/notices/Dimobox-Engine.txt']=if(Test-Path '../HRMOD_port/LICENSE'){
         '../HRMOD_port/LICENSE'
     }else{'../HRMOD_port/pc/build-clang/github/LICENSE'}
-    Write-ReleaseArchive 'dist/Dimobox-HR-Mods-0.6.15-Windows-x64.zip' $files
+    Write-ReleaseArchive 'dist/Dimobox-HR-Mods-0.6.16-Windows-x64.zip' $files
 }finally{Pop-Location}
