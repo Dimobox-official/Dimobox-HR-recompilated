@@ -26,10 +26,16 @@ xr.objectPulse <- function(i)
 xr.objectBody <- function(world, ref)
 {
     local obj = world.GetById(ref.oid);
-    if (!obj || !obj.IsOfType(EObjectType.TYPE_DESTRUCTABLE) ||
-        !("qm_PhysicsSystem" in obj) || !obj.qm_PhysicsSystem ||
-        !("qm_SubEntityList" in obj) || !obj.qm_SubEntityList ||
-        !(ref.id in obj.qm_SubEntityList)) return null;
+    if (!obj || !("qm_PhysicsSystem" in obj) || !obj.qm_PhysicsSystem ||
+        ("IsDestroyed" in obj && obj.IsDestroyed())) return null;
+    // Some loose items and single-body props have no sub-entity table.
+    // Accept the exact root, never an arbitrary child or an actor capsule.
+    local sub=("qm_SubEntityList" in obj && obj.qm_SubEntityList && ref.id in obj.qm_SubEntityList);
+    if(!sub || !obj.IsOfType(EObjectType.TYPE_DESTRUCTABLE)){
+        if(!("GetEntity" in obj) || obj.IsOfType(EObjectType.TYPE_AGENT))return null;
+        local root=obj.GetEntity();
+        if(::CEntity.IsNull(root) || root.GetId()!=ref.id)return null;
+    }
     local e = ::CEntity.GetById(ref.id);
     if (::CEntity.IsNull(e) || e.GetAgent() != ref.oid ||
         ::CEntity.GetIsPinned(e) || ::CEntity.GetParentEntityId(e) > 0) return null;

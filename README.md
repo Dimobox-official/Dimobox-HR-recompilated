@@ -4,8 +4,8 @@
 
 | Что запустить | Скачать | Как начать |
 | --- | --- | --- |
-| **ПК** · мод для оригинальной игры | [Windows x64 · 0.6.13](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.13/Dimobox-HR-Mods-0.6.13-Windows-x64.zip) | Распакуй рядом с `hr.x64.exe` и открой `Dimobox-HR-Mods.exe` |
-| **VR** · Quest Touch и OpenXR | [Тот же ZIP · 0.6.13](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.13/Dimobox-HR-Mods-0.6.13-Windows-x64.zip) | Включи Quest Link или SteamVR с OpenXR и запусти `Start-HR-Mods-VR.bat` |
+| **ПК** · мод для оригинальной игры | [Windows x64 · 0.6.14](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.14/Dimobox-HR-Mods-0.6.14-Windows-x64.zip) | Распакуй рядом с `hr.x64.exe` и открой `Dimobox-HR-Mods.exe` |
+| **VR** · Quest Touch и OpenXR | [Тот же ZIP · 0.6.14](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/original-mods-v0.6.14/Dimobox-HR-Mods-0.6.14-Windows-x64.zip) | Включи Quest Link или SteamVR с OpenXR и запусти `Start-HR-Mods-VR.bat` |
 | **Android** · Recompilated | [APK · ARM64 · 1.3.12](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/v1.3.12/HardReset-ARM64-1.3.12.apk) | [Как импортировать EXE и архивы Steam 1.1.3.0](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/v1.3.12) |
 | **Android** · Dimobox Engine | [APK · ARM64 · Beta 44](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta44-android/DimoboxHRRedux_beta44_arm64_debug.apk) | Установи APK и выбери папку с архивами игры |
 | **ПК** · Dimobox Engine | [Windows x64 · Beta 44](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/download/beta44-android/DimoboxHRRedux_PC_beta44.zip) | Распакуй архив и открой `DimoboxHRRedux.exe` |
@@ -14,14 +14,15 @@
 
 ## ПК и VR
 
-Мод использует установленную **Steam-версию** Hard Reset Redux. Оставь Steam запущенным. GOG в 0.6.13 не поддерживается. Для ПК и VR достаточно один раз распаковать общий архив.
+Мод использует установленную **Steam-версию** Hard Reset Redux. Оставь Steam запущенным. GOG в 0.6.14 не поддерживается. Для ПК и VR достаточно один раз распаковать общий архив.
 
 - **F3** открывает «Моды». Можно включить песочницу, оружие Half-Life 2 и свои скрипты. Настройки ПК и VR раздельные.
 - **F4** открывает «Карты». Выбери песочницу на Dimobox Engine или попробуй экспериментальный режим на движке Redux. Для импорта карт нужны локальные файлы Garry’s Mod. Оружие использует совместимые ресурсы Half-Life 2 или Garry’s Mod.
-- В 0.6.13 добавлены 25 вариантов оружия из установленной Modern Warfare 3 (2011) x64. Для импорта нужен базовый набор HL2 и файлы режима «Выживание» MW3. Включи Half-Life 2 в меню «Моды». На ПК нажимай запятую или точку. В VR удерживай Y и переключай страницы нажатием L3.
+- Физган Garry’s Mod выбирается клавишей P или через сектор PHYS в VR. Гравипушка притягивает предметы по лучу контроллера. Лом и электродубинка в VR наносят урон при взмахе без нажатия курка.
+- В арсенале есть 25 вариантов оружия из установленной Modern Warfare 3 (2011) x64. Для импорта нужен базовый набор HL2 и файлы режима «Выживание» MW3. Включи Half-Life 2 в меню «Моды». На ПК нажимай запятую или точку. В VR удерживай Y и переключай страницы нажатием L3.
 - Вне колеса оружия L3 открывает спавн-меню поверх стереосцены. В бою прицел заменён лазером от оружия. Вступление идёт в режиме кинотеатра. У терминала Y открывает HUD улучшений. На запястье появились отдельные метки врагов и опыта.
 
-[Релиз 0.6.13](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/original-mods-v0.6.13) · [Управление и установка](Dimobox-HR-Mods/HRVR_Original/MODS-RU.md) · [Исходники мода](Dimobox-HR-Mods) · [Сборка](Dimobox-HR-Mods/HRVR_Original/BUILD-RU.md)
+[Релиз 0.6.14](https://github.com/Dimobox-official/Dimobox-HR-recompilated/releases/tag/original-mods-v0.6.14) · [Управление и установка](Dimobox-HR-Mods/HRVR_Original/MODS-RU.md) · [Исходники мода](Dimobox-HR-Mods) · [Сборка](Dimobox-HR-Mods/HRVR_Original/BUILD-RU.md)
 
 ## Dimobox Engine · Beta 44
 

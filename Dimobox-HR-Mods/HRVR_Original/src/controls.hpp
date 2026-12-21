@@ -18,7 +18,7 @@ class Controls {
     tracking::Turn turning;
     mods::Audio audio;
     bool ownedWheel=false,previousCustom[WeaponCatalog::limit]{},keyLatch=false;
-    bool prevNext=false,prevBack=false,prevPage=false,prevSight=false,prevSensor=false;
+    bool prevPhys=false,prevNext=false,prevBack=false,prevPage=false,prevSight=false,prevSensor=false;
     int optic[iw5::size]{};
     bool sensor[iw5::size]{};
     void attachments(int id,bool change,bool pulse,bool zoom);
@@ -55,7 +55,7 @@ public:
     bool modsEnabled=false,flat=false;
     bool mainMenu() const { return script && hasFeedback && feedback.mainMenu; }
     bool driving() const { return script && playing && feedback.vehicle!=0; }
-    void startMods(ID3D11Device* device,bool isFlat,bool hasModels);
+    void startMods(ID3D11Device* device,bool isFlat,bool hasModels,bool hasPhysgun);
     void stepFlat(bool focused,Actions& actions,reshade::api::effect_runtime* rt);
     void drawMods(reshade::api::effect_runtime* rt,ID3D11Texture2D* color,HWND hwnd,ID3D11Texture2D* spawnSurface=nullptr);
     motion::Motion motion;

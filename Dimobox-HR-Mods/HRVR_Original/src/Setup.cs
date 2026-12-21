@@ -29,7 +29,7 @@ internal static partial class Setup
     };
     static readonly string[] Maps = {
 #if MOD_LOADER
-        "hl2view","dimobox_gmtools",
+        "hl2view","dimobox_gmtools","dimobox_models",
 #endif
         "level11", "level2", "low3", "low3b", "low4", "mid1", "mid3", "scripts",
         "dlc0_hall_surv", "dlc0_pad_surv", "dlc1_boss_arena", "dlc1_boss_arena_surv",
@@ -272,7 +272,7 @@ internal static partial class Setup
             if (!Exists(Path.Combine(Root, file), false))
                 throw new FileNotFoundException("Поместите оба файла запуска в папку установленной игры рядом с hr.x64.exe. Не найден " + file);
         foreach (string map in Maps)
-            if (!Exists(Path.Combine(Root, "pc_arch_" + map + ".bin"), false) && !map.StartsWith("dlc") && map != "hl2view" && map != "dimobox_gmtools")
+            if (!Exists(Path.Combine(Root, "pc_arch_" + map + ".bin"), false) && !map.StartsWith("dlc") && map != "hl2view" && map != "dimobox_gmtools" && map != "dimobox_models")
                 throw new FileNotFoundException("Проверьте целостность игры в Steam. Отсутствует pc_arch_" + map + ".bin");
 
         EnsureFolder(Profile);

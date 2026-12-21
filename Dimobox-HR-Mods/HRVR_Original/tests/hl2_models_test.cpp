@@ -156,6 +156,25 @@ int main(int argc,char** argv) {
         xr[0].save("build/iw5-vr.bmp");xr[1].save("build/iw5-vr2.bmp");
         std::puts("IW5 PC and VR passed for all 25 models");
     }
+    if(guns.hasTool(1)){
+        info={};info.mainHand=1;info.hl2Weapon=10;info.selectedId=WeaponCatalog::physgun;
+        info.drawGun=true;info.flat=true;
+        auto pc=render();check(pc.pixels>400,"local GMod physgun on PC");
+        info.flat=false;
+        f.hand[1].grip=f.hand[1].aim=motion::basis({-.27f,-.035f,-.84f},{1,0,0},{0,1,0});
+        auto left=render(),right=render(1);
+        check(left.pixels>400 && left.bgra!=right.bgra,"local GMod tracked physgun");
+        info.selectedId=10;
+        auto gravity=render();
+        check(left.bgra!=gravity.bgra,"physgun distinct from gravity gun");
+        Sheet tools;tools.add(0,pc);tools.add(1,left);tools.add(2,right);tools.add(3,gravity);
+        info.selectedId=WeaponCatalog::physgun;
+        f.hand[1].grip=motion::basis({-.27f,-.035f,-.84f},{.13f,1,0},{-1,.13f,0});
+        tools.add(4,render(0,1.f,true));
+        tools.save("build/physgun614.bmp");
+        info={};
+        std::puts("GMod physgun PC + both VR eyes passed");
+    }
     Sheet desktop,vr;
     for(int id=1;id<=13;++id) {
         check(guns.has(id),"complete collection");

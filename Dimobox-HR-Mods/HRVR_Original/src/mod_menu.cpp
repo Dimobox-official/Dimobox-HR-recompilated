@@ -713,6 +713,7 @@ struct SpawnBrowser {
             p.text(num.c_str(),a.x+30,a.y+28,17,picked?orange:soft,.5f,36);
             p.box(a.x+56,a.y+11,1,a.h-22,border);
             auto caption=tools()?std::wstring(toolName(group==2?i+numTools:i,en)):entries[matches[index]].title;
+            if(group==1 && vr && i==0)caption=en?L"Physgun    /    Hold RT, launch with LT":L"Физган    /    RT захват, LT бросок";
             if(group==1 && !vr && i==0)caption=en?L"Physgun    /    Hold left to move, right to launch":L"Физган    /    Зажми ЛКМ для захвата, ПКМ для броска";
             if(group==1 && !vr && i==1)caption=en?L"Toolgun    /    Left to remove, right to undo spawn":L"Тулган    /    ЛКМ удалить, ПКМ отменить спавн";
             if(group==1 && i>=7)caption+=((cheats & (1<<(i-7))) ? (en?L"    [ON]":L"    [ВКЛ]") : (en?L"    [OFF]":L"    [ВЫКЛ]"));

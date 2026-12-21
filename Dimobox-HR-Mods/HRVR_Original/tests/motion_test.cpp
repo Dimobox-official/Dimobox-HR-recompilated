@@ -388,8 +388,16 @@ int main() {
     assert(feedback.read((extLoad+"2 128 R 1 40402").c_str()) && feedback.loadPhase==2 &&
            feedback.loadToken==128 && feedback.radarCount==1);
     assert(!feedback.read((extLoad+"0 64").c_str()) && !feedback.read((extLoad+"3 0").c_str()));
+    {
+        WeaponCatalog tools; tools.physics=true;
+        Motion gun;gun.info.catalog=&tools;
+        Feedback msg;msg.hl2=gun.hl2=WeaponCatalog::physgun;msg.reserve=325;
+        gun.accept(msg);assert(gun.info.drawGun && gun.info.hl2Weapon==10 && gun.info.selectedId==21);
+        assert(!gun.info.manualLoad && gun.info.reserve==325);
+        msg.hl2=gun.hl2=10;gun.accept(msg);assert(gun.info.selectedId==10);
+    }
     assert(arsenalSector(0,0,7)==7);
-    for(int count=14;count<=20;count++)for(int id=0;id<count;id++){
+    for(int count=14;count<=21;count++)for(int id=0;id<count;id++){
         float a=id*6.28318530718f/count;
         assert(arsenalSector(sinf(a),cosf(a),0,count)==id);
     }

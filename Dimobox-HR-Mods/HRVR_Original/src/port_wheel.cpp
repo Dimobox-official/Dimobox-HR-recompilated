@@ -436,7 +436,7 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
             };
             int page=info.catalog?std::clamp(info.arsenalPage,0,3):0;
             int first=iw5::start(page);
-            const int count=page?iw5::amount(page):info.catalog?info.catalog->count():slotCount;
+            const int count=page?iw5::amount(page):info.catalog?info.catalog->sectors():slotCount;
             const float tau=6.28318530718f,step=tau/count;
             auto radial=[](float angle,float radius)->Point {
                 return {radius*std::sin(angle),radius*std::cos(angle)};
@@ -451,13 +451,15 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
                     a=c;b=d;
                 }
             };
-            const int focus=std::clamp(info.highlighted,first,first+count-1);
+            auto slotId=[&](int i){return info.catalog?info.catalog->weapon(i):i;};
+            const int focus=slotId(std::clamp(info.catalog?info.catalog->sector(info.highlighted):info.highlighted,first,first+count-1));
             dot(0,0,.65f,{.02f,.21f,.31f,.42f});
             arc(0,tau,0,.305f,dark,84);
-            for(int i=first;i<first+count;++i) {
+            for(int k=first;k<first+count;++k) {
+                int i=slotId(k);
                 const auto* extra=info.catalog?info.catalog->get(i):nullptr;
                 const bool sel=i==focus,held=i==(info.selectedId?info.selectedId:info.hl2Weapon);
-                const float angle=step*(i-first);
+                const float angle=step*(k-first);
                 const Color dim{.12f,.48f,.61f,.9f},ink{.04f,.07f,.08f,1};
                 arc(angle,step-.012f,.326f,.566f,sel?gold:held?Color{.02f,.20f,.28f,.97f}:dark);
                 arc(angle,step-.012f,.566f,sel?.582f:.573f,sel?gold:held?ice:dim);
@@ -638,10 +640,23 @@ void PortWheel::draw(ID3D11DeviceContext* ctx,const VrFrame& f,int eye,const Glo
                 }
             }
             const Color accent=reload||empty||prompt?gold:ice;
-            const float height=item.capacity?94:42;
+            const float height=item.capacity?94:gun==10?74:42;
             rect(-242,height,242,height,dark);
             rect(-242,height,4,height,accent);
             label(item.title[en],-119,height-9,white,23,214);
+            if(gun==10){
+                const bool phys=info.selectedId==WeaponCatalog::physgun;
+                const wchar_t* primary=info.flat?(phys?(en?L"LMB hold   RMB launch":L"ЛКМ захват   ПКМ бросок"):
+                    (en?L"RMB pull   LMB launch":L"ПКМ тяга   ЛКМ бросок")):
+                    (phys?(info.mainHand?L"RT  GRAB    LT  PUSH":L"LT  GRAB    RT  PUSH"):
+                    (info.mainHand?L"LT  PULL    RT  PUSH":L"RT  PULL    LT  PUSH"));
+                label(primary,-119,37,info.reserve>0?gold:ice,18,221);
+                if(phys && info.reserve>0){
+                    rect(-242,height+28,242,28,ice);
+                    label(info.flat?(en?L"Arrows   R lock":L"Стрелки   R фиксация"):
+                        (en?L"Right stick   X lock":L"Правый стик   X фикс."),-119,height+23,dark,17,220);
+                }
+            }
             if(item.capacity) {
                 wchar_t mag[16]{},reserve[16]{};
                 std::swprintf(mag,16,L"%d",std::max(0,info.ammo));

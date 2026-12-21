@@ -362,6 +362,73 @@ for(local i=32;i<57;i++){
 }
 assert(actor.projectiles.top().kind=="grenade");
 ::print("IW5 shot, detach, insert, cycle and M203 passed\n");
+// Both tools use the tracked origin, not the camera. Model a loose root
+// entity that isn't listed as a destructible child.
+data.flat=false;hand.pos=::Vector(0.36,0.21,0);hand.dir=::Vector(0,1,0);hand.up=::Vector(0,0,1);
+data.laser <- ::Vector(0,0.62,0.056);
+prop.center=::Vector(0.36,2.4,0.056);
+prop.GetEntity <- function(){return this;};
+prop.IsOfType=function(t){return false;};
+prop.qm_SubEntityList={};
+prop.qm_PhysicsSystem={
+    spin=0.0,
+    SetAngularVelocity=function(x,y,z){spin=z;},
+    SetVelocity=function(x,y,z) : (prop){prop.velocity=::Vector(x,y,z);}
+};
+prop.pinned <- false;
+prop.Pin <- function(v){pinned=v;};
+prop.IsDestroyed <- function(){return false;};
+prop.IsPC <- function(){return false;};
+prop.GetPrivateValNotSaveable <- function(k){return 3;};
+::CEntity.GetIsPinned=function(e){return e.pinned;};
+::QPhysic.Trace=function(x,y,z,a,b,c,mask,flag) : (prop) {
+    if(mask==9)return {Hit=!prop.visible,oid=-1};
+    return {Hit=::fabs(x-0.36)<0.01 && ::fabs(z-0.056)<0.01 && b>2.4,oid=12,entity=prop,point=prop.center};
+};
+tick(10,0,1);tick(10,2);assert(h.body && prop.velocity.Y<0);
+tick(10,3);assert(!h.body && prop.velocity.Y>21);
+tick(10,2);assert(!h.body);
+tick(10);tick(10,2);assert(h.body);
+hand.valid=false;tick(10,2);assert(!h.body);hand.valid=true;
+tick(21);tick(21,1);assert(h.body && h.reserve>200);
+tick(21,41,0.05);assert(h.body && prop.velocity.Y>1 && prop.qm_PhysicsSystem.spin>0);
+tick(21,81,0.10);assert(h.body && prop.velocity.Y<0 && prop.qm_PhysicsSystem.spin<0);
+tick(21,1);assert(prop.qm_PhysicsSystem.spin==0);
+tick(21);assert(!h.body);
+prop.visible=false;tick(21,1);assert(!h.body);prop.visible=true;
+tick(21);tick(21,1);tick(21,3);assert(!h.body && prop.velocity.Y>21);
+tick(21,1);assert(!h.body);
+prop.IsOfType=function(t){return t==1;};
+xr.redux.map=1;xr.redux.objects=[{oid=12,npc=false,token=3}];
+tick(21);tick(21,1);tick(21,5);assert(!h.body && prop.pinned);
+tick(21);tick(21,1);assert(h.body && !prop.pinned);
+xr.redux.map=0;xr.redux.objects=[];
+data.flat=true;::QPhysic.Trace=oldTrace;
+tick(21);tick(21,1);assert(h.body);
+tick(21,0);assert(!h.body);
+::print("Physgun and gravity gun: tracked ray, root, release, distance, lock, launch, wall, tracking loss passed\n");
+// Empty native ray because the tracked hand is inside the robot.
+data.flat=false;prop.IsOfType=function(t){return t==2;};
+prop.HasTag=function(t){return t=="enemy";};
+prop.qm_Radius <- 0.17;prop.qm_Template <- {Height=0.65};
+prop.center=::Vector(0.42,0.52,0);
+::QPhysic.FindObjectsInRange <- function(cb,x,y,z,lo,hi,skip){cb(0,12,3,0);};
+::QPhysic.Trace=function(x,y,z,a,b,c,mask,flag) : (prop){return {Hit=mask==9 && !prop.visible,oid=-1};};
+foreach(w in [9,12]){
+    local count=prop.hits,prior=xr.contactR;
+    hand.pos.X=0.34;tick(w,0,1);tick(w);
+    assert(prop.hits==count);
+    hand.pos.X=0.46;tick(w);
+    assert(prop.hits==count+1 && xr.contactR==prior+1);
+    assert(prop.type==(w==9 ? EDamageType.IMPACT_MELEE : EDamageType.ELECTRICITY));
+    hand.pos.X=0.42;tick(w);assert(prop.hits==count+1);
+    prop.visible=false;tick(w,0,1);hand.pos.X=0.34;tick(w);
+    assert(prop.hits==count+1);prop.visible=true;
+    tick(w,0,1);hand.pos.X=0.3401;tick(w);assert(prop.hits==count+1);
+    hand.pos.X=-0.60;tick(w,0,1);hand.pos.X=-0.50;tick(w);assert(prop.hits==count+1);
+}
+::QPhysic.Trace=oldTrace;
+::print("Robot overlap: passive, crowbar, baton, haptics, repeat, wall, miss passed\n");
 ::print("Manual VR reload passed, shared pools, cycle, shell and duplicate suppression\n");
 xr.hl2Stop(world);
 ::QFileWriter=originalWriter;

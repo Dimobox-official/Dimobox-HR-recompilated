@@ -166,7 +166,7 @@ struct Feedback {
             }
         }
         return n==34 && (mainMenu==0||mainMenu==1) && !(game&&mainMenu) &&
-            ((hl2>=0 && hl2<WeaponCatalog::limit) || iw5::valid(hl2)) && reserve>=0 && reload>=-1 && reload<=1000 &&
+            ((hl2>=0 && hl2<WeaponCatalog::limit) || hl2==WeaponCatalog::physgun || iw5::valid(hl2)) && reserve>=0 && reload>=-1 && reload<=1000 &&
             reloadCount>=0 && emptyCount>=0 && (warned==0||warned==1) && skillPoints>=0 && terminal>=0 && terminal<=3 && achievementSerial>=0 &&
             achievementIndex>=0 && achievementIndex<=0x03ffffff && achievementStars>=0 && achievementStars<=3 &&
             (achievementIndex ? achievementSerial>0 : achievementStars==0) &&
@@ -184,7 +184,7 @@ struct Feedback {
 // On the PC build slots can be locked, so map the radial index back to
 // the original 1-based mode number before sending a selection.
 inline int arsenalSector(float x,float y,int fallback,int count=WeaponCatalog::builtin) {
-    if(count<1 || count>WeaponCatalog::limit) return 0;
+    if(count<1 || count>WeaponCatalog::limit+1) return 0;
     if(!std::isfinite(x)||!std::isfinite(y)||x*x+y*y<.55f*.55f)return fallback;
     return int(std::floor(std::atan2(x,y)*(float(count)/6.28318530718f)+float(count)+.5f))%count;
 }
@@ -920,7 +920,7 @@ struct Motion {
             k=std::snprintf(dst+n,cap-n," 2 %d",upgrade);
             if(k<=0 || size_t(n+k)>=cap)return -1;
             n+=k;
-        }else if(enabled && !flat && spawnPanel){
+        }else if(enabled && !flat && (spawnPanel || (info.arsenal && info.wheel))){
             if(size_t(n)+2>=cap)return -1;
             dst[n++]=' ';dst[n++]='1';dst[n]=0;
         }else if(enabled && !flat && (blink.aiming || blink.confirm>0)){

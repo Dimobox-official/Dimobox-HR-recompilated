@@ -93,6 +93,7 @@ public:
     bool hasKatana() const;
     bool hasFirearms() const;
     bool hasHl2() const;
+    bool hasPhysgun() const;
     bool draw(ID3D11Texture2D* dest, DXGI_FORMAT fmt, const VrFrame& f, int eye, const GloveInfo& info);
     void shutdown();
 private:

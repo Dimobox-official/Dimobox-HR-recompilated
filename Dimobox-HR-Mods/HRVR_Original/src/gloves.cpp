@@ -385,6 +385,7 @@ void Gloves::shutdown(){state_.reset();}
 
 bool Gloves::hasHero() const { return state_ && state_->heroReady; }
 bool Gloves::hasKatana() const { return state_ && state_->bladeReady; }
+bool Gloves::hasPhysgun() const { return state_ && state_->hl2.hasTool(1); }
 bool Gloves::hasHl2() const { return state_ && state_->hl2Ready; }
 bool Gloves::hasFirearms() const { return state_ && state_->gunReady; }
 bool Gloves::init(ID3D11Device* device,const char* archives,bool flatOnly) {
@@ -510,7 +511,30 @@ bool Gloves::draw(ID3D11Texture2D* dest,DXGI_FORMAT fmt,const VrFrame& f,int eye
                   tracking::rotate(hand.aim,{0,radius,0}),ahead*(k*.057f),Color{1,.96f,.81f,1});
         }
     }
-    if(!info.flat && !info.terminal && !info.wheel && gun && info.drawGun &&
+    const bool holding=info.hl2Weapon==10 && info.reserve>0 && info.reserve<=2600 &&
+                       !info.terminal && !info.wheel && info.drawGun;
+    if(holding && (info.flat || (unsigned(info.mainHand)<2 && good(f.hand[info.mainHand].aim) &&
+          good(f.hand[info.mainHand].grip)))){
+        const bool phys=info.selectedId==WeaponCatalog::physgun;
+        V a,b;
+        if(info.flat){
+            a=phys?V{.136f,-.023f,-1.01f}:V{.135f,-.065f,-.68f};
+            b={0,0,-info.reserve*.01f};
+        }else{
+            const auto& h=f.hand[info.mainHand];
+            a=pos(h.grip)+tracking::rotate(h.aim,info.laserOffset);
+            b=pos(h.grip)+tracking::rotate(h.aim,{info.laserOffset.x,info.laserOffset.y,-info.reserve*.01f});
+        }
+        V half=(b-a)*.5f;
+        if(dot(half,half)>.0001f){
+            V right=unit(tracking::cross(half,std::abs(unit(half).y)>.94f?V{1,0,0}:V{0,1,0}));
+            V up=unit(tracking::cross(right,half));
+            auto color=phys?cyan:amber;
+            piece(s.parts,a+half,right*.005f,up*.005f,half,color);
+            piece(s.parts,b,right*.021f,up*.021f,unit(half)*.012f,color);
+        }
+    }
+    if(!holding && !info.flat && !info.terminal && !info.wheel && gun && info.drawGun &&
        info.laserLength>.025f && info.laserLength<=35.f && unsigned(info.mainHand)<2){
         const auto& weapon=f.hand[info.mainHand];
         if(good(weapon.grip) && good(weapon.aim)){

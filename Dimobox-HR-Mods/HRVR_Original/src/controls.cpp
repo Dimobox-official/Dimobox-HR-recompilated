@@ -43,7 +43,8 @@ void Settings::load() {
     hipDrop=setting(L"HipDropMeters",.69f,.38f,.9f);
     lean=setting(L"LeanMeters",.28f,0,.4f);
 }
-void Controls::startMods(ID3D11Device* device,bool isFlat,bool hasModels) {
+void Controls::startMods(ID3D11Device* device,bool isFlat,bool hasModels,bool hasPhysgun) {
+    catalog.physics=hasPhysgun;
     flat=motion.flat=motion.info.flat=isFlat;
     motion.info.catalog=&catalog;
     modsEnabled=menu.init(device);
@@ -102,7 +103,12 @@ void Controls::drawMods(reshade::api::effect_runtime* rt,ID3D11Texture2D* color,
     if(!mainMenu()){
         menu.draw(rt,color,false,!flat,options,spawnSurface);
         if(options.reduxActive && options.spawn){
-            if(flat && (options.spawn==8 || options.spawn==9)){
+            if(options.spawn==8 && catalog.physics && options.assetsHL2){
+                selectedTool=0;
+                options.hl2=true;
+                motion.hl2=WeaponCatalog::physgun;
+                motion.triggerBlock=true;
+            }else if(flat && (options.spawn==8 || options.spawn==9)){
                 selectedTool=options.spawn-7;
                 motion.hl2=0;
             }else{
@@ -172,6 +178,9 @@ void Controls::stepFlat(bool focused,Actions& actions,reshade::api::effect_runti
         if(live && down && !previousCustom[id]) {motion.hl2=id;selectedTool=0;}
         previousCustom[id]=down;
     }
+    const bool phys=key('P');
+    if(live && catalog.physics && phys && !prevPhys){motion.hl2=WeaponCatalog::physgun;selectedTool=0;}
+    prevPhys=phys;
     bool next=key(VK_OEM_PERIOD),back=key(VK_OEM_COMMA);
     if(live && iw5::ready && ((next&&!prevNext)||(back&&!prevBack))){
         int n=iw5::valid(motion.hl2)?motion.hl2-iw5::first:(next?-1:0);
@@ -187,6 +196,8 @@ void Controls::stepFlat(bool focused,Actions& actions,reshade::api::effect_runti
     if(usingTool){active=true;motion.hl2=0;}
     motion.hl2Buttons=(usingTool || (live && motion.hl2)) && !menu.swallowingClick()
         ?int(key(VK_LBUTTON))+2*(!iw5::valid(motion.hl2) && key(VK_RBUTTON))+4*key('R'):0;
+    if(motion.hl2==WeaponCatalog::physgun && (motion.hl2Buttons&1))
+        motion.hl2Buttons|=(key(VK_UP)?8:key(VK_DOWN)?16:0)|(key(VK_LEFT)?32:key(VK_RIGHT)?64:0);
     auto& i=motion.info;
     if(!live || usingTool)i.hl2Weapon=0;
     i.shotAge=std::min(10.f,i.shotAge+dt);
@@ -458,8 +469,9 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         }
         panel.arsenal=panel.wheel=true;
         int first=iw5::start(panel.arsenalPage);
-        const int next=first+motion::arsenalSector(right.sx,right.sy,panel.highlighted-first,
-            panel.arsenalPage?iw5::amount(panel.arsenalPage):catalog.count());
+        const int index=first+motion::arsenalSector(right.sx,right.sy,catalog.sector(panel.highlighted)-first,
+            panel.arsenalPage?iw5::amount(panel.arsenalPage):catalog.sectors());
+        const int next=catalog.weapon(index);
         if(next!=panel.highlighted)actions.haptic(1,.15f,.020f);
         panel.highlighted=next;
     } else if(ownedWheel){
@@ -494,12 +506,13 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
     bool stickBusy=customPage || right.click || motion.wheel.waitCenter || motion.upgrade;
     auto& blink=motion.blink;
     bool blinkFresh=feedback.blinkId==blink.id && now-lastAck<145;
-    bool teleport=blink.step(game && script && playing && !stickBusy && !terminal && !driving() &&
+    const bool movingProp=motion.hl2==WeaponCatalog::physgun && f.hand[motion.info.mainHand].trigger>.35f;
+    bool teleport=blink.step(!movingProp && game && script && playing && !stickBusy && !terminal && !driving() &&
         !recenter && !feedback.heldMask && !(feedback.cheats&1) && right.aim.ok && right.grip.ok,
         right.sx,right.sy,dt,blinkFresh && feedback.blinkState==1,
         button(right.trigger,rightTrigger) && !rightTrigger,button(right.trigger,rightTrigger));
     stickBusy|=teleport;
-    float dx=turning.advance(head.yaw,game&&!stickBusy?right.sx:0,settings.smooth,dt,settings.snap);
+    float dx=turning.advance(head.yaw,game&&!stickBusy&&!movingProp?right.sx:0,settings.smooth,dt,settings.snap);
     float dy=lastPitch-head.pitch;
     lastPitch=head.pitch;
     out.roll=game?head.roll:0;
@@ -551,7 +564,7 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
     }
     bool pointer=!game && !out.deathView && aim.ok && project(ray,aspect,settings.vfov,true,out.cursorX,out.cursorY,false,out.cinema);
     if(independent && !teleport && !state.wheel && state.drawGun && (state.slot==1 || state.slot==2)){
-        state.laserOffset=iw5::valid(state.selectedId) ? weaponRig(state.hl2Weapon,state.selectedId).tip : state.hl2Weapon ? Hl2Models::laserOffset(state.hl2Weapon) :
+        state.laserOffset=state.selectedId==WeaponCatalog::physgun ? Vec{0,.056f,-.6227f} : iw5::valid(state.selectedId) ? weaponRig(state.hl2Weapon,state.selectedId).tip : state.hl2Weapon ? Hl2Models::laserOffset(state.hl2Weapon) :
             (state.slot==1 ? Vec{0,.185f,-.59f} : Vec{0,.18f,-.60f});
         if(!main && state.hl2Weapon>0 && state.hl2Weapon<=11 && vrRigs[state.hl2Weapon].ready)
             state.laserOffset.x*=-1;
@@ -573,6 +586,8 @@ void Controls::step(HWND hwnd,const VrFrame& f,Actions& actions,float aspect,Eye
         motion.hl2Buttons=motion.loading.buttons(state,weaponLive,eject,trigger,feedbackPulse);
         if(feedbackPulse)actions.haptic(main,.29f,.04f);
     }else if(weaponLive)motion.hl2Buttons=trigger+4*use;
+    if(weaponLive && motion.hl2==WeaponCatalog::physgun && (trigger&1))
+        motion.hl2Buttons|=(right.sy>.45f?8:right.sy<-.45f?16:0)|(right.sx<-.45f?32:right.sx>.45f?64:0);
     publish(game && !recenter,head.pitch,independent,ray);
     if(game && !script && !recenter) {
         // Explicit forced mode only. No desktop mouse movement in auto on a missing heartbeat.

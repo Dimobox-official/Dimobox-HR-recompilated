@@ -114,8 +114,7 @@ xr.decode <- function(text)
             result.hl2 = v[44].tointeger();
             result.hl2Buttons = v[45].tointeger();
             result.flat = v[46] == "1";
-            if ((result.hl2!=0 && !profileFor(result.hl2)) || result.hl2Buttons > (result.flat ? 7 : 255) ||
-                (result.hl2Buttons>7 && !(result.hl2Buttons & 8))) return null;
+            if ((result.hl2!=0 && !profileFor(result.hl2)) || !validGunButtons(result.hl2,result.hl2Buttons,result.flat)) return null;
             if (v.len() >= 49) {
                 result.reduxId = v[47].tointeger();
                 result.reduxAction = v[48].tointeger();

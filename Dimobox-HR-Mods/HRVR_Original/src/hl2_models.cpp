@@ -314,10 +314,10 @@ bool rigMesh(ID3D11Device* device,Reader& in,Gun& gun,VrGunRig& rig,int id) {
 
 bool loadTool(ID3D11Device* device,const Archives& a,Gun& gun,int id){
     Reader in; unsigned parts=0;
-    const char* path=id==1?"data/dimobox/gmod/phys.dms":"data/dimobox/gmod/tool.dms";
+    const char* path=id==3?"data/dimobox/phys.dms":id==1?"data/dimobox/gmod/phys.dms":"data/dimobox/gmod/tool.dms";
     if(!a.read(path,in.bytes)||in.bytes.size()<8||in.bytes.size()>(24u<<20)||std::memcmp(in.bytes.data(),"DMS1",4))return false;
     in.cursor=4;
-    if(!in.read(parts)||parts!=(id==1?2u:5u))return false;
+    if(!in.read(parts)||parts!=(id==3?1u:id==1?2u:5u))return false;
     std::vector<Vertex> vertices;
     for(unsigned i=0;i<parts;i++){
         unsigned n=0,size=0;
@@ -326,6 +326,11 @@ bool loadTool(ID3D11Device* device,const Archives& a,Gun& gun,int id){
         for(unsigned j=0;j<n;j++){
             float v[8]; if(!in.read(v))return false;
             for(float q:v)if(!(std::abs(q)<1000.f))return false;
+            if(id==3){
+                // GMod w_physics, skin 1. Place the handle at the Touch grip.
+                v[0]*=-.0234f;v[1]*=-.0234f;v[2]=(v[2]+2.f)*.0234f;
+                v[3]=-v[3];v[4]=-v[4];
+            }
             Vertex out{};
             std::memcpy(out.skin.p,v,12);std::memcpy(out.skin.n,v+3,12);std::memcpy(out.uv,v+6,8);
             out.skin.weight[0]=1;vertices.push_back(out);
@@ -463,7 +468,7 @@ bool compile(const char* name,const char* profile,ComPtr<ID3DBlob>& code) {
 } // namespace
 
 struct Hl2Models::State {
-    Gun guns[count+1],tools[2],vr[12],iw[iw5::size],fittings;
+    Gun guns[count+1],tools[3],vr[12],iw[iw5::size],fittings;
     ComPtr<ID3D11VertexShader> vs,flashVS;
     ComPtr<ID3D11PixelShader> ps,flashPS;
     ComPtr<ID3D11InputLayout> layout;
@@ -528,6 +533,8 @@ bool Hl2Models::init(ID3D11Device* device,const char* dir) {
     }
     int imported=0;
     for(int i=1;tools && i<=2;i++)if(loadTool(device,a,s->tools[i-1],i))++imported;
+    if(tools && a.mountExtra(std::string(dir)+"/pc_arch_dimobox_models.bin") &&
+        loadTool(device,a,s->tools[2],3))vrLog("GMod: full physgun mesh for VR");
     vrLog("GMod: %d/2 local tools with hands",imported);
     if(!loaded && !imported) return false;
     D3D11_BUFFER_DESC b{};b.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
@@ -635,7 +642,7 @@ bool Hl2Models::loadRigs(ID3D11Device* device,const char* dir) {
     return true;
 }
 bool Hl2Models::hasTool(int id) const {
-    return state_ && id>=1 && id<=2 && state_->tools[id-1].vertices;
+    return state_ && id>=1 && id<=3 && state_->tools[id-1].vertices;
 }
 bool Hl2Models::has(int id) const {
     return state_ && id>=1 && id<=count && state_->guns[id].vertices;
@@ -655,7 +662,8 @@ tracking::Vec Hl2Models::laserOffset(int id) {
 }
 
 void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& info,bool srgb,Hero* flatHands) {
-    const bool tool=info.flat && hasTool(info.sandboxTool);
+    const int toolId=info.selectedId==WeaponCatalog::physgun ? (!info.flat && hasTool(3)?3:1) : info.flat?info.sandboxTool:0;
+    const bool tool=hasTool(toolId);
     const int id=tool?0:info.hl2Weapon;
     if(!ctx || (!tool && !has(id)) || info.terminal || unsigned(info.mainHand)>1) return;
     const auto& hand=f.hand[info.mainHand];
@@ -663,7 +671,7 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
     auto& s=*state_;
     const bool mw=!tool && iw5::ready && iw5::valid(info.selectedId) && s.iw[info.selectedId-iw5::first].vertices;
     const bool rig=mw || (!info.flat && id>=1 && id<=11 && s.vr[id].vertices);
-    auto& gun=mw?s.iw[info.selectedId-iw5::first]:tool?s.tools[info.sandboxTool-1]:rig?s.vr[id]:s.guns[id];
+    auto& gun=mw?s.iw[info.selectedId-iw5::first]:tool?s.tools[toolId-1]:rig?s.vr[id]:s.guns[id];
     auto& spec=profile[id];
     uint64_t now=info.hudTimeMs?info.hudTimeMs:GetTickCount64();
     s.update(info,now);
@@ -704,7 +712,14 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
         m.z=transformPoint(orig,pose.rotate({0,0,1}));
         m.origin=orig.origin+transformPoint(orig,pose.delta+pivot)-transformPoint(m,pivot);
     };
-    if(tool) {
+    if(tool && !info.flat){
+        const auto& aim=hand.aim.ok?hand.aim:hand.grip;
+        // The local GMod mesh is stored as right, forward, up in metres.
+        t.x=tracking::rotate(aim,{info.mainHand?1.f:-1.f,0,0});
+        t.y=tracking::rotate(aim,{0,0,-1});
+        t.z=tracking::rotate(aim,{0,1,0});
+        t.origin=point(hand.grip);t.heat=0;
+    }else if(tool) {
         t.flat=1.f;t.heat=0;
         t.x={1,0,0};t.y={0,0,-1};t.z={0,1,0};
         t.origin={.136f+.006f*std::sin(s.phase)*s.speed,-.079f+.004f*std::cos(s.phase*2)*s.speed,-.39f};
@@ -826,7 +841,7 @@ void Hl2Models::draw(ID3D11DeviceContext* ctx,const VrFrame& f,const GloveInfo& 
     ctx->PSSetSamplers(0,1,s.filter.GetAddressOf());
     Transform magPose=t,boltPose=t;
     for(unsigned i=0;i<gun.parts.size();++i) {
-        if(!rig && !info.flat && i==spec.arms) continue;
+        if(!rig && !info.flat && (tool ? toolId!=3 && i+1==gun.parts.size() : i==spec.arms)) continue;
         // The shotgun shell is parked below the flat camera when not loading.
         if(!rig && !info.flat && id==5 && i==0 && action!=&gun.reload) continue;
         auto& surface=gun.parts[i];

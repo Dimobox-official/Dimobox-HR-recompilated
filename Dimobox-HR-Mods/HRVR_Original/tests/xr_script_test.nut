@@ -84,6 +84,10 @@ assert(!::dimoboxXR.decode(packet + "0 0 0").flat);
 foreach (old in [sample,full,contacts,::dimoboxXR.decode(packet),::dimoboxXR.decode("42 1 0 0 0 0 1 0")])
     assert(!old.flat && old.hl2==0 && old.hl2Buttons==0);
 assert(::dimoboxXR.decode(packet+"1 168 0").hl2Buttons==168);
+assert(::dimoboxXR.decode(packet+"21 81 0").hl2Buttons==81);
+assert(::dimoboxXR.decode(packet+"21 41 1").hl2Buttons==41);
+assert(::dimoboxXR.decode(packet+"21 25 0")==null);
+assert(::dimoboxXR.decode(packet+"21 97 1")==null);
 foreach (bad in ["1","2 1","14 1 0","1 8 1","1 256 0","1 16 0","1 1 2","-1 0 0","3 0 00","3 2 0 0"])
     assert(::dimoboxXR.decode(packet + bad)==null);
 assert(::dimoboxXR.decode(ext + "13 5 2 1 43 2 1 4")==null);

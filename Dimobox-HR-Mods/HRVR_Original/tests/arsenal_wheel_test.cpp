@@ -85,6 +85,10 @@ int main(int argc,char** argv) {
     info.catalog=&catalog; info.selectedId=14;info.hl2Weapon=1;info.highlighted=14;
     auto custom=frame();
     info.highlighted=15; assert(custom!=frame());
+    catalog.physics=true;
+    info.highlighted=WeaponCatalog::physgun;
+    assert(catalog.sectors()==17 && catalog.weapon(16)==21 && catalog.sector(21)==16);
+    auto phys=frame();info.highlighted=10;assert(phys!=frame());
     iw5::ready=true;
     for(int page=1;page<=3;++page){
         const int first=iw5::start(page),count=iw5::amount(page);

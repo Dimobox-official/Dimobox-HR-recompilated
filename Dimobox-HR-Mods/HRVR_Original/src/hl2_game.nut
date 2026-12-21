@@ -45,13 +45,15 @@ xr.iwProfiles <- [
     {baseId=3,cap=100,wait=0.084,delay=4.53,damage=7.0},
     {baseId=3,cap=1,wait=0.75,delay=2.6,damage=45.0}
 ];
+xr.physProfile <- {baseId=10,cap=0,wait=0.25,delay=0.0,damage=0.0};
 xr.profileFor <- function(key) {
+    if(key==21)return physProfile;
     if(key>=32 && key<32+iwProfiles.len())return iwProfiles[key-32];
     return key>=0 && key<hl2Profiles.len()?hl2Profiles[key]:null;
 };
 xr.hl2 <- {
     index=0, reserve=0, reload=-1, reloadCount=0, emptyCount=0, warned=false,
-    owner=-1, phases=[], manual=false, token=0, magazines=[], next=[], mines=[], body=null, previous=null, until=0.0,
+    owner=-1, waitRelease=false, phases=[], manual=false, token=0, magazines=[], next=[], mines=[], body=null, previous=null, until=0.0,
     armed=false, buttons=0, flag=0x04000000, blocked=false
 };
 
@@ -257,33 +259,120 @@ xr.hl2Mines <- function(world,weapon,detonate)
     return count;
 };
 
-// Gravity gun: reuse the existing physics-body validation and velocity cap.
-// Keep numeric IDs only. Never pin, reparent, or disable collision on a prop.
-xr.hl2Gravity <- function(world,pc,origin,dir,hold,launch)
+// Grab from the tracked sight line. Never retain a native entity/contact between ticks.
+xr.physLock <- function(world,oid,freeze)
 {
-    local h=hl2;
-    if (!hold && !launch) { h.body=null;return false; }
-    if (!h.body) {
-        local hit=meleeRay(origin,origin+dir*6.0);
-        if (!hit || hit.oid<0 || hit.oid==pc.id) return false;
-        local e=::CPhysicsContactInfo.EntityHit(hit.trace);
-        if (::CEntity.IsNull(e)) return false;
-        h.body={oid=hit.oid,id=e.GetId()};
+    if (!("redux" in this) || !redux.map) return false;
+    foreach (item in redux.objects) {
+        if(item.oid!=oid || item.npc || !reduxOwned(world,item))continue;
+        local obj=world.GetById(oid);
+        if (!obj || !("Pin" in obj) || obj.IsOfType(EObjectType.TYPE_AGENT))return false;
+        if(!freeze && (!("physLocked" in item) || !item.physLocked))return false;
+        obj.Pin(freeze);
+        item.physLocked <- freeze;
+        return true;
     }
-    local obj=objectBody(world,h.body);
-    if (!obj) {h.body=null;return false;}
-    local p=::Vector(obj.GetCenterOfMass());
-    local mass=::CEntity.GetMass(h.body.id,-1);
-    if (mass<=0.0 || mass>95.0 || p.DistanceSq(origin)>49.0 ||
-        !objectVisible(origin,p,h.body.oid)) {h.body=null;return false;}
-    if (launch) {
-        objectVelocity(obj,dir*22.0,22.0);
-        h.body=null;
-    } else {
-        local target=origin+dir*1.65;
-        if (!objectVisible(origin,target,h.body.oid)) {h.body=null;return false;}
-        objectVelocity(obj,(target-p)*9.0,9.0);
+    return false;
+};
+xr.physRay <- function(world,pc,eye,origin,dir,range,strong)
+{
+    local end=origin+dir*range;
+    local contact=::QPhysic.Trace(origin.X,origin.Y,origin.Z,end.X,end.Y,end.Z,
+        EPhysicsLayer.All_LevelGeometryAndCreatures | EPhysicsLayer.EPL_LevelStaticObstacles,false);
+    if(!contact.Hit)return null;
+    local hit={trace=contact,oid=::CPhysicsContactInfo.OIDHit(contact),
+               point=::Vector(::CPhysicsContactInfo.HitPos(contact))};
+    if(!objectVisible(eye,hit.point,hit.oid))return null;
+    local e=::CPhysicsContactInfo.EntityHit(hit.trace);
+    if(::CEntity.IsNull(e))return null;
+    local oid=hit.oid>=0 ? hit.oid : e.GetAgent();
+    if(oid<0 || oid==pc.id)return null;
+    local obj=world.GetById(oid);
+    if(!obj || obj.IsOfType(EObjectType.TYPE_AGENT))return null;
+    // A render child may have no body. Prefer the actual physics entity.
+    local ref={oid=oid,id=e.GetId(),distance=0.0};
+    if(strong)physLock(world,oid,false);
+    if(!objectBody(world,ref) && "GetEntity" in obj){
+        local root=obj.GetEntity();
+        if(!::CEntity.IsNull(root))ref.id=root.GetId();
     }
+    if(!objectBody(world,ref))return null;
+    return ref;
+};
+xr.physDrive <- function(world,ref,e,v,limit,spin)
+{
+    local system=world.GetById(ref.oid).qm_PhysicsSystem;
+    if(v.LengthSq()>limit*limit)v=v*(limit/v.Length());
+    // Drive the whole Havok assembly for a root body. Moving just the
+    // render child of a multi-part prop can leave the collision rig behind.
+    local obj=world.GetById(ref.oid);
+    if((typeof system=="instance" || typeof system=="table") &&
+       "SetVelocity" in system && "GetEntity" in obj){
+        local root=obj.GetEntity();
+        if(!::CEntity.IsNull(root) && root.GetId()==ref.id){
+            system.SetVelocity(v.X,v.Y,v.Z);
+            if("SetAngularVelocity" in system)system.SetAngularVelocity(0.0,0.0,spin*2.35);
+            return;
+        }
+    }
+    objectVelocity(e,v,limit);
+};
+xr.validGunButtons <- function(key,buttons,flat){
+    if(key==21)return buttons<=119 && (buttons & 24)!=24 && (buttons & 96)!=96;
+    return buttons<=(flat ? 7 : 255) && (buttons<=7 || (buttons & 8)!=0);
+};
+xr.hl2Gravity <- function(world,pc,eye,origin,dir,hold,launch,strong,lock,axis,spin,now)
+{
+    local h=hl2,range=strong ? 24.0 : 10.0;
+    if(!hold)h.waitRelease=false;
+    if((!hold && !launch) || h.waitRelease){h.body=null;return false;}
+    if(!h.body) {
+        if(!objectVisible(eye,origin,-2))return false;
+        h.body=physRay(world,pc,eye,origin,dir,range,strong);
+        if(!h.body)return false;
+    }
+    local ref=h.body;
+    h.body=null;
+    local e=objectBody(world,ref);
+    if(!e)return false;
+    local p=::Vector(e.GetCenterOfMass());
+    local mass=::CEntity.GetMass(ref.id,-1);
+    local length=p.Distance(origin);
+    if(mass<=0 || mass>(strong ? 1200.0 : 250.0) || length>range+1.5 ||
+       !objectVisible(eye,p,ref.oid) || !objectVisible(origin,p,ref.oid))return false;
+    if(launch){
+        physDrive(world,ref,e,dir*22.0,22.0,0);
+        h.waitRelease=hold;
+        return true;
+    }
+    if(lock && strong && physLock(world,ref.oid,true)){
+        h.waitRelease=true;
+        return true;
+    }
+    if(!ref.distance){
+        ref.distance=strong ? (length<1.4 ? 1.4 : length) : 1.65;
+        ref.time <- now;
+    }
+    local dt=now-ref.time;
+    ref.time=now;
+    if(dt<0.0 || dt>0.25)return false;
+    ref.distance+=axis*dt*5.0;
+    if(ref.distance<1.25)ref.distance=1.25;
+    if(ref.distance>range)ref.distance=range;
+    local target=origin+dir*ref.distance;
+    if(!objectVisible(origin,target,ref.oid)){
+        // Stop the hold point in front of a wall rather than dragging through it.
+        local wall=meleeRay(origin,target);
+        if(!wall || wall.oid==ref.oid)return false;
+        local distance=wall.point.Distance(origin)-0.25;
+        if(distance<0.6)return false;
+        target=origin+dir*distance;
+    }
+    local velocity=(target-p)*(strong ? 13.0 : 9.0);
+    velocity.Z+=0.12;
+    physDrive(world,ref,e,velocity,strong ? 18.0 : 9.0,spin);
+    h.reserve=(length*100.0).tointeger();
+    h.body=ref;
     return true;
 };
 
@@ -327,44 +416,107 @@ xr.hl2Overlap <- function(origin,old,start,end,tip,owner){
     }
     return null;
 };
-xr.hl2Swing <- function(data,now,origin,view,dir,owner,ready)
+// The native ray can start inside a robot and return no hit. Collect agent IDs
+// first, then test the swept shaft and hook against their collision envelopes.
+xr.hl2Inside <- function(world,owner,origin,old,start,end,tip)
+{
+    local near=[],mid=(start+end+old.start+old.end)*0.25;
+    local add=function(kind,oid,eid,bone) : (near){
+        if(kind==0 && oid>=0 && near.len()<48)near.push(oid);
+    };
+    ::QPhysic.FindObjectsInRange(add,mid.X,mid.Y,mid.Z,0.0,1.8,owner);
+    local best=null,score=100.0;
+    foreach(oid in near){
+        if(oid==owner)continue;
+        local obj=world.GetById(oid);
+        if(!obj || !obj.IsOfType(EObjectType.TYPE_AGENT) || !obj.qm_Activated ||
+           !obj.HasTag("enemy") || obj.IsDying() || !("GetEntity" in obj))continue;
+        local e=obj.GetEntity();
+        if(::CEntity.IsNull(e))continue;
+        local center=::Vector(e.GetCenterOfMass());
+        local r="qm_Radius" in obj ? obj.qm_Radius : 0.22;
+        r=(r<0.08 ? 0.08 : (r>0.85 ? 0.85 : r))+0.045;
+        local half=0.0;
+        if("qm_Template" in obj && "Height" in obj.qm_Template){
+            half=obj.qm_Template.Height*0.5-r;
+            if(half<0.0)half=0.0;
+            if(half>1.3)half=1.3;
+        }
+        // Sample along the actual shaft, not the diagonal across the hook.
+        for(local i=0;i<=10;i++){
+            local t=(i<8 ? i : 8)*0.125;
+            local a=old.start+(old.end-old.start)*t, b=start+(end-start)*t;
+            if(i>8){
+                a=old.end+(old.tip-old.end)*((i-8)*0.5);
+                b=end+(tip-end)*((i-8)*0.5);
+            }
+            local ab=b-a, len=ab.LengthSq();
+            local f=len<0.000001 ? 1.0 : (center-a).Dot(ab)/len;
+            local p=a+ab*(f<0.0 ? 0.0 : (f>1.0 ? 1.0 : f));
+            local z=p.Z-center.Z;
+            local q=center+::Vector(0,0,z < -half ? -half : (z>half ? half : z));
+            local dist=p.DistanceSq(q);
+            if(dist>r*r || dist>=score || !objectVisible(origin,p,oid) ||
+                !objectVisible(start,p,oid) || !objectVisible(p,q,oid) || !objectVisible(origin,q,oid))continue;
+            best={oid=oid,point=p,trace=null};
+            score=dist;
+        }
+    }
+    return best;
+};
+xr.hl2Swing <- function(world,data,now,origin,view,dir,owner,ready)
 {
     local old=hl2.previous;
     hl2.previous=null;
-    if (data.flat) return null;
+    if(data.flat || "spawnPanel" in data || "blink" in data)return null;
     local hand=data.hands[data.mainHand];
-    if (old && old.seq==data.seq) {hl2.previous=old;return null;}
+    if(old && old.seq==data.seq){hl2.previous=old;return null;}
     local start=origin+view.MulByVector(hand.pos);
     local reach=hl2Reach(data);
     local localUp="up" in hand ? hand.up : ::Vector(0,0,1);
     local hook=data.hl2==9 ? -0.16256 : 0.0;
     local localEnd=hand.pos+hand.dir*reach+localUp*hook;
-    local tip=origin+view.MulByVector(localEnd);
-    hl2.previous={seq=data.seq,time=now,start=start,tip=tip,origin=origin,
+    local tip=origin+view.MulByVector(localEnd),end=start+dir*reach;
+    hl2.previous={seq=data.seq,time=now,start=start,end=end,tip=tip,origin=origin,
                   localEnd=localEnd,side=data.mainHand};
-    if (!ready || !old || old.side!=data.mainHand) return null;
+    if(!ready || !old || old.side!=data.mainHand)return null;
     local dt=now-old.time;
-    if (dt<0.001 || dt>0.10) return null;
+    if(dt<0.001 || dt>0.12)return null;
     local a=view.MulByVector(localEnd-old.localEnd);
     local b=tip-old.tip-(origin-old.origin);
-    local speed=a.Length()/dt;
-    if (speed<0.95 || speed>22.0 || b.Length()<0.95*dt || a.Dot(b)<0.6*a.Length()*b.Length())
-        return null;
-    local up=view.MulByVector(localUp);
-    local contact=hl2Contact(origin,start,dir,up,reach+0.035);
-    if(contact && contact.oid!=owner)return contact;
-    if(hook!=0.0){
-        contact=meleeRay(start+dir*reach,tip,true);
-        if(contact && contact.oid>=0 && contact.oid!=owner && objectVisible(origin,contact.point,contact.oid)
-           && objectVisible(start,contact.point,contact.oid))return contact;
+    local speed=b.Length()/dt;
+    // A head turn moves the camera-relative pose. Walking translates both
+    // endpoints. Neither should produce a strike on a stationary controller.
+    if(speed<0.85 || speed>24.0 || a.Length()<0.75*dt || a.Dot(b)<0.32*a.Length()*b.Length() ||
+       start.Distance(old.start)>0.80 || tip.Distance(old.tip)>1.30)return null;
+    local hit=null;
+    for(local i=0;i<=10;i++){
+        local t=(i<8 ? i : 8)*0.125;
+        local p=old.start+(old.end-old.start)*t,q=start+(end-start)*t;
+        if(i>8){
+            p=old.end+(old.tip-old.end)*((i-8)*0.5);
+            q=end+(tip-end)*((i-8)*0.5);
+        }
+        local contact=meleeRay(p,q,true);
+        if(contact && contact.oid>=0 && contact.oid!=owner &&
+           objectVisible(origin,contact.point,contact.oid) && objectVisible(start,contact.point,contact.oid)){
+            hit=contact;
+            break;
+        }
     }
-    for (local i=0;i<=6;i++) {
-        local t=1.0-i/6.0;
-        local hit=meleeRay(old.start+(old.tip-old.start)*t,start+(tip-start)*t,true);
-        if (hit && hit.oid>=0 && hit.oid!=owner && objectVisible(origin,hit.point,hit.oid)
-            && objectVisible(start,hit.point,hit.oid))return hit;
+    if(!hit)hit=hl2Contact(origin,start,dir,view.MulByVector(localUp),reach+0.035);
+    if(!hit && hook!=0.0){
+        local contact=meleeRay(end,tip,true);
+        if(contact && contact.oid>=0 && contact.oid!=owner &&
+            objectVisible(origin,contact.point,contact.oid))hit=contact;
     }
-    return hl2Overlap(origin,old,start,start+dir*reach,tip,owner);
+    if(!hit)hit=hl2Overlap(origin,old,start,end,tip,owner);
+    if(!hit && ("FindObjectsInRange" in ::QPhysic))hit=hl2Inside(world,owner,origin,old,start,end,tip);
+    if(hit){
+        hit.motion <- b*(1.0/b.Length());
+        hit.speed <- speed;
+    }
+    return hit;
 };
 
 xr.hl2Strike <- function(world,pc,hit,dir,id,hand)
@@ -374,12 +526,16 @@ xr.hl2Strike <- function(world,pc,hit,dir,id,hand)
     if (!obj || !obj.qm_Activated || !("ApplyDamage" in obj)) return false;
     if (obj.IsOfType(EObjectType.TYPE_AGENT) && (!obj.HasTag("enemy") || obj.IsDying())) return false;
     if ("qm_oidOwner" in obj && obj.qm_oidOwner==pc.id)return false;
-    local entity=::CPhysicsContactInfo.EntityHit(hit.trace);
-    if (::CEntity.IsNull(entity))return false;
+    local entity=hit.trace ? ::CPhysicsContactInfo.EntityHit(hit.trace) : obj.GetEntity();
+    if (::CEntity.IsNull(entity) && "GetEntity" in obj)entity=obj.GetEntity();
+    local speed="speed" in hit ? hit.speed : 3.0;
+    local force=24.0+(speed>7.0 ? 7.0 : speed)*7.0;
+    local p=hit.point, f=("motion" in hit ? hit.motion : dir)*force;
+    local impulse=null;
+    if(!::CEntity.IsNull(entity))
+        impulse=::CForceInfo(EForceType.POINT,f.X,f.Y,f.Z,p.X,p.Y,p.Z,
+            entity,hit.trace ? ::CPhysicsContactInfo.BoneHit(hit.trace) : -1);
     objectPulse(hand);
-    local p=hit.point, f=dir*45.0;
-    local impulse=::CForceInfo(EForceType.POINT,f.X,f.Y,f.Z,p.X,p.Y,p.Z,
-        entity,::CPhysicsContactInfo.BoneHit(hit.trace));
     local type=id==12 ? EDamageType.ELECTRICITY : EDamageType.IMPACT_MELEE;
     obj.ApplyDamage(::QDamageInfo(hl2Profiles[id].damage,type,pc.id),impulse,true);
     return true;
@@ -443,8 +599,7 @@ xr.hl2Attack <- function(world,pc,data,origin,view,dir,id,alt,sweep)
             if(!hit)hit=hl2Contact(origin,start,dir,up,hl2Reach(data)+0.05);
             if(hit)dir=thrust;
         }
-        hl2Strike(world,pc,hit,dir,id,hand);
-        return true;
+        return hl2Strike(world,pc,hit,dir,id,hand);
     }
     if(!data.flat && "laser" in data && id<=7){
         local h=data.hands[hand],right=h.dir.Cross(h.up);
@@ -566,6 +721,7 @@ xr.hl2Update <- function(world,pc,data,now)
         user.PCFireStop(2);
         h.index=key;
         h.previous=h.body=null;
+        h.waitRelease=false;
         h.reload=-1;
         h.armed=false;
         h.buttons=0;
@@ -613,10 +769,25 @@ xr.hl2Update <- function(world,pc,data,now)
     dir.Normalize();
     local ready=now>=h.next[key];
     if (id==10) {
-        local hold=(buttons & 2)!=0, launch=ready && (press & 1);
+        local strong=key==21;
+        local hold=(buttons & (strong ? 1 : 2))!=0, launch=ready && (press & (strong ? 2 : 1));
+        local ray=origin;
+        if(!data.flat) {
+            local hand=data.hands[data.mainHand];
+            ray=origin+view.MulByVector(hand.pos);
+            if("laser" in data && "up" in hand){
+                local right=hand.dir.Cross(hand.up);
+                if(right.LengthSq()>0.1){
+                    right.Normalize();
+                    ray+=view.MulByVector(right*data.laser.X+right.Cross(hand.dir)*data.laser.Z);
+                }
+            }
+        }
+        local spin=strong ? ((data.hl2Buttons & 32) ? 1 : (data.hl2Buttons & 64) ? -1 : 0) : 0;
+        local travel=strong ? ((data.hl2Buttons & 8) ? 1 : (data.hl2Buttons & 16) ? -1 : 0) : 0;
         local prior=h.body;
-        if (hl2Gravity(world,pc,origin,dir,hold,launch)) {
-            if (launch || !prior) {
+        if (hl2Gravity(world,pc,origin,ray,dir,hold,launch,strong,press & 4,travel,spin,now)) {
+            if (launch || !prior || !h.body) {
                 shots++;
                 objectPulse(data.mainHand);
                 if (launch) h.next[key]=now+spec.wait;
@@ -624,7 +795,7 @@ xr.hl2Update <- function(world,pc,data,now)
         }
         return true;
     }
-    local sweep=(id==9 || id==12) ? hl2Swing(data,now,origin,view,dir,pc.id,ready) : null;
+    local sweep=(id==9 || id==12) ? hl2Swing(world,data,now,origin,view,dir,pc.id,ready) : null;
     local alt=key<32 && (press & 2) && ("attack" in spec || id==3 || id==4 || id==5 || id==8 || id==13);
     local primary=(press & 1) || ((buttons & 1) && (key==48 || key==49 || (id==3 && key!=38 && key!=56 && (key<51 || key>54)) || id==4 || id==9 || id==12)) || sweep;
     local special=alt && (id==3 || id==4 || id==13);
@@ -663,11 +834,12 @@ xr.hl2Update <- function(world,pc,data,now)
         if (press & 3) h.emptyCount++;
         return true;
     }
-    h.next[key]=now+(special && id!=13 ? 1.0 : spec.wait);
+    if(id!=9 && id!=12)h.next[key]=now+(special && id!=13 ? 1.0 : spec.wait);
     if (!hl2Attack(world,pc,data,origin,view,dir,id,alt,sweep)) {
-        if ((press & 3) && !("attack" in spec)) h.emptyCount++;
+        if (id!=9 && id!=12 && (press & 3) && !("attack" in spec)) h.emptyCount++;
         return true;
     }
+    if(id==9 || id==12)h.next[key]=now+(sweep ? 0.27 : spec.wait);
     shots++;
     if (cost) {
         if (!actor.IsImmortal()) stats.SubFrom(pool,cost);
@@ -682,8 +854,7 @@ xr.hl2Game <- function(world,pc,data,now)
 {
     if (!data || !("hl2" in data) || data.hl2<=0 || !profileFor(data.hl2) ||
         !("hl2Buttons" in data) || data.hl2Buttons<0 || !("flat" in data) ||
-        data.hl2Buttons>(data.flat ? 7 : 255) ||
-        (data.hl2Buttons>7 && !(data.hl2Buttons & 8))) {
+        !validGunButtons(data.hl2,data.hl2Buttons,data.flat)) {
         hl2Stop(world);
         return false;
     }

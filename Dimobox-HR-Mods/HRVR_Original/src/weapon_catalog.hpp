@@ -45,9 +45,16 @@ inline ExtraWeapon items[size]={
 }
 struct WeaponCatalog {
     static constexpr int builtin=14,limit=20;
+    static constexpr int physgun=21;
+    bool physics=false;
+    int sectors() const { return count()+int(physics); }
+    int sector(int id) const {return physics && id==physgun ? count() : id;}
+    int weapon(int index) const {return physics && index==count()?physgun:index;}
     std::vector<ExtraWeapon> extra;
     int count() const { return builtin+int(extra.size()); }
     const ExtraWeapon* get(int id) const {
+        static const ExtraWeapon phys{10,'P',0,L"PHYS",L"GMod Physgun"};
+        if(id==physgun && physics)return &phys;
         if(iw5::valid(id))return &iw5::items[id-iw5::first];
         return id>=builtin && id<count()?&extra[id-builtin]:nullptr;
     }

@@ -96,13 +96,13 @@ struct Bridge {
         mirror=GetPrivateProfileIntW(L"VR",L"MirrorEye",1,L".\\DimoboxVR.ini");
         controls.motion.eyeCm=std::clamp(int(GetPrivateProfileIntW(L"VR",L"EyeHeightCm",185,L".\\DimoboxVR.ini")),140,205);
         mod=mods::enabled();flat=mod && !preview && GetEnvironmentVariableW(L"DIMOBOX_MOD_FLAT",nullptr,0)>0;
-        vrLog("Dimobox Redux 0.6.13  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
+        vrLog("Dimobox Redux 0.6.14  D3D11  mode=%s",flat?"Mods PC":preview?"SBS preview":"OpenXR");
         if(!flat) vrLog("VR standing eyes=%d cm, vertical FOV=%.1f",
                          controls.motion.eyeCm,controls.settings.vfov);
         if(!device || !renderer.init(device)) return false;
         started=GetTickCount64();
         showGloves=(flat || controls.settings.gloves) && gloves.init(device,".",flat);
-        if(mod)controls.startMods(device,flat,showGloves && gloves.hasHl2());
+        if(mod)controls.startMods(device,flat,showGloves && gloves.hasHl2(),showGloves && gloves.hasPhysgun());
         controls.motion.overlay=showGloves && gloves.hasKatana();
         controls.motion.gunOverlay=showGloves && gloves.hasFirearms();
         if(!showGloves) vrLog("Gloves disabled, using tracking markers");
